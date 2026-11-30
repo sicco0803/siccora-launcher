@@ -1,0 +1,31 @@
+# Baut das Linux-AppImage auf Ubuntu 22.04 (aeltere Basis = laeuft auf vielen Distributionen).
+# Startet bei jedem Push auf den Branch "linux" (privates Dev-Repo) oder von Hand. Signiert wird danach auf
+# Mikes PC (packaging/sign_appimage.py) - der private Schluessel ist nie bei GitHub.
+name: Linux AppImage
+on:
+  push:
+    branches: [linux]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Systempakete (Kompilieren von PyGObject)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgirepository1.0-dev libcairo2-dev pkg-config gobject-introspection desktop-file-utils
+      - name: Python-Pakete (feste Versionen)
+        run: python -m pip install --upgrade pip && python -m pip install -r packaging/requirements-linux.txt
+      - name: AppImage bauen
+        run: PYTHON=python bash packaging/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: dist/*.AppImage
+          if-no-files-found: error

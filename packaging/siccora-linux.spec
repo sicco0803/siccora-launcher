@@ -1,0 +1,43 @@
+# PyInstaller-Bauplan fuer Linux (Ordner-Paket, wird danach zum AppImage).
+# Aufruf ueber build-linux.sh. GTK und WebKitGTK kommen bewusst vom System, nicht aus dem
+# Paket: WebKit startet eigene Hilfsprozesse aus festen Systempfaden und laesst sich nicht
+# sinnvoll mitliefern. Mitgeliefert werden nur Python, unsere Module und PyGObject (gi).
+import os
+
+from PyInstaller.utils.hooks import collect_submodules
+
+HERE = os.path.abspath(SPECPATH)
+APP = os.path.join(HERE, "..", "app")
+
+# Nur was Python selbst braucht, kommt ins Paket. Alles andere (GTK, WebKit, Grafik, TLS ...)
+# liefert das System - mitgelieferte Kopien kollidieren sonst mit den Systemversionen.
+KEEP_LIBS = ("libpython3", "libssl.", "libcrypto.", "libffi.", "libz.", "libbz2.", "liblzma.", "libexpat.",
+             "libsqlite3.", "libuuid.", "libreadline.", "libtinfo.", "libmpdec.", "libzstd.")
+
+
+def keep(dest):
+    name = os.path.basename(dest)
+    if dest.startswith(("gio_modules", "lib/gdk-pixbuf", "lib/girepository")):
+        return False
+    if "/" not in dest and name.startswith("lib") and ".so" in name:
+        return name.startswith(KEEP_LIBS)
+    return True
+
+
+a = Analysis(
+    [os.path.join(APP, "entry.py")],
+    pathex=[APP],
+    datas=[(os.path.join(APP, "ui"), "ui")],
+    hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main", "gi", "webview.platforms.gtk"],
+    excludes=["tkinter", "PIL", "PyInstaller", "webview.platforms.winforms", "webview.platforms.edgechromium",
+              "webview.platforms.qt", "webview.platforms.cocoa", "clr", "clr_loader", "pythonnet"],
+    # keine GTK-/WebKit-Typelibs und -Bibliotheken einsammeln (kommen vom System)
+    hooksconfig={"gi": {"module-versions": {}}},
+    noarchive=False,
+)
+a.binaries = [b for b in a.binaries if keep(b[0])]
+a.datas = [d for d in a.datas if not d[0].startswith(("gio_modules", "gi_typelibs", "share/glib-2.0", "share/icons", "share/themes",
+                                                       "lib/gdk-pixbuf", "etc/gtk"))]
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SiccoraLauncher", console=False, upx=False, strip=False)
+coll = COLLECT(exe, a.binaries, a.datas, name="SiccoraLauncher", upx=False)

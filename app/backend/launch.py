@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import time
 
+from . import plat
 from .downloads import BRIDGE, LEGENDARY, NO_WINDOW
 from .epic import _load, _save, legendary_dir
 
@@ -75,8 +76,7 @@ def start(app, title, kind, install_path):
         return False
     exe, params = tgt
     # eine Befehlszeile wie beim Epic Launcher; Arbeitsordner = Installationsordner
-    subprocess.Popen(f'"{exe}" {params}'.strip(), cwd=install_path, close_fds=True,
-                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+    subprocess.Popen(f'"{exe}" {params}'.strip(), cwd=install_path, close_fds=True, **plat.detached_kwargs())
     record(app, title, kind)
     return True
 
@@ -85,10 +85,10 @@ def start(app, title, kind, install_path):
 LAUNCH_ARGS = ["--skip-version-check"]
 
 
-def _run(cmd):
+def _run(cmd, extra_env=None):
     """Befehl ausfuehren. Ausgabe in eine Datei: ein Spiel erbt sonst evtl. die Pipe, und
     wir warteten, bis es beendet wird. -> (Exit-Code, Ausgabe)"""
-    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", **(extra_env or {}))
     with tempfile.TemporaryFile() as out:
         code = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
                               creationflags=NO_WINDOW, timeout=300).returncode
@@ -103,7 +103,14 @@ def start_game(app, title, source):
         code, text = _run(BRIDGE + ["import", app])
         if code != 0:
             return text.strip().splitlines()[-1] if text.strip() else "import failed"
-    code, text = _run(LEGENDARY + ["launch", app] + LAUNCH_ARGS)
+    extra, env = [], None
+    if not plat.WINDOWS:  # Linux: Windows-Spiel ueber Proton/Wine (in den Einstellungen gewaehlt)
+        from . import proton, settings
+        runner = proton.get(settings.get("gameRunner"))
+        if not runner:
+            return "NO_RUNNER"
+        extra, env = proton.launch_args(app, runner)
+    code, text = _run(LEGENDARY + ["launch", app] + LAUNCH_ARGS + extra, env)
     if code != 0:
         problems = [line for line in text.splitlines() if "ERROR" in line or "CRITICAL" in line or "FATAL" in line]
         return (problems or text.strip().splitlines() or ["launch failed"])[-1]

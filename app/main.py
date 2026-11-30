@@ -16,11 +16,12 @@ import webbrowser
 import requests
 import webview
 
+from backend import linux_engines, plat, proton
 from backend import autostart, cleanup, components, crashes, debuglog, freefab, launch, projects, selfupdate, settings
 from backend.tray import Tray
 from backend.downloads import Downloads, _total_ram_mib, egl_pending_flush, egl_startup_check, hide_servers
 from backend.epic import DATA_DIR, LOGIN_URL, EpicService
-from backend.storepanel import StorePanel, guard_main
+from backend.storepanel import GtkStorePanel, StorePanel, guard_main
 from backend.fab_install import KINDS, compatibility, read_project
 from backend.fab_install import plan as fab_plan
 from backend.i18n import set_lang, tr
@@ -30,7 +31,7 @@ from backend.vault import asset_updates, epic_cached, epic_vault_dirs
 
 # im fertigen Paket liegen ui/ usw. im Entpack-Ordner von PyInstaller
 HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.0.12"
+APP_VERSION = "1.1.0"
 
 # Sprache fest in der Adresse: Fab ignoriert die Browsersprache und entscheidet sonst
 # selbst (bei Mike kam so eine fremde Sprache heraus); Fab: ?lang=de, Epic: /de/ bzw. /en-US/
@@ -57,6 +58,109 @@ def _safe(fn):
             return {"error": hide_servers(f"{type(e).__name__}: {e}")}
     wrapper.__name__ = fn.__name__
     return wrapper
+
+
+def _file_dialog(kind, start=None, **kw):
+    """Datei-/Ordnerauswahl -> Tupel mit Pfad oder None. Windows: pywebview. Linux: eigener GTK-Dialog."""
+    if plat.WINDOWS:
+        return webview.windows[0].create_file_dialog(kind, **kw)
+    return _gtk_file_dialog(kind, start, kw.get("file_types") or ())
+
+
+def _gtk_file_dialog(kind, start, file_types):
+    """Linux: Auswahl ueber GTK direkt (bei Bedarf ueber das Desktop-Portal des Systems).
+    pywebviews Dialog startete in "Zuletzt verwendet" ("Oeffnen" gesperrt) und blieb im AppImage bei
+    einem Fehler still haengen - hier startet er in einem echten Ordner, und ein Fehler kommt als Meldung zurueck."""
+    from gi.repository import GLib, Gtk
+    start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+    box, done = {}, threading.Event()
+
+    def run():
+        try:
+            folder = kind == webview.FOLDER_DIALOG
+            parent = webview.windows[0].native
+            dlg = Gtk.FileChooserNative.new(tr("Ordner wählen") if folder else tr("Datei wählen"), parent,
+                                            Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN,
+                                            None, None)
+            dlg.set_modal(True)
+            dlg.set_current_folder(start)
+            for ft in file_types:  # "Beschreibung (*.zip)"
+                name, _, pats = ft.partition("(")
+                flt = Gtk.FileFilter()
+                flt.set_name(ft)
+                for p in pats.rstrip(")").split(";"):
+                    if p.strip():
+                        flt.add_pattern(p.strip())
+                dlg.add_filter(flt)
+            if dlg.run() == Gtk.ResponseType.ACCEPT and dlg.get_filename():
+                box["value"] = (dlg.get_filename(),)
+            dlg.destroy()
+        except Exception as e:  # noqa: BLE001 - nie still haengen bleiben
+            traceback.print_exc()
+            box["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            done.set()
+        return False
+    GLib.idle_add(run)
+    done.wait()
+    if "error" in box:
+        raise RuntimeError(tr("Die Ordnerauswahl ließ sich nicht öffnen: {msg}", msg=box["error"]))
+    return box.get("value")
+
+
+def _page_text(win):
+    """Text der gerade geladenen Seite (Epics Anmelde-Abschluss mit dem einmaligen Code).
+    Windows: per Skript. Linux (WebKit): Epics Seite verbietet dort per Content-Security-Policy
+    das Skript, das pywebview dafuer nutzt - deshalb die geladenen Rohdaten direkt aus WebKit."""
+    if os.name == "nt":
+        # Adresse und Text in EINEM Skriptaufruf lesen und die Herkunft genau dieser Daten pruefen
+        try:
+            snap = win.evaluate_js("JSON.stringify({u: location.href, t: document.body.innerText})") or "{}"
+            snap = json.loads(snap) if isinstance(snap, str) else snap  # pywebview liefert teils schon ein Objekt
+            if not isinstance(snap, dict):
+                raise ValueError
+        except (TypeError, ValueError):
+            return ""
+        src = urllib.parse.urlparse(snap.get("u") or "")
+        if src.scheme != "https" or src.hostname != "www.epicgames.com" or not src.path.startswith("/id/api/redirect"):
+            return ""
+        return snap.get("t") or ""
+    from gi.repository import GLib, WebKit2
+
+    def find_view(widget):
+        if isinstance(widget, WebKit2.WebView):
+            return widget
+        for child in (widget.get_children() if hasattr(widget, "get_children") else []):
+            found = find_view(child)
+            if found:
+                return found
+        return None
+
+    box, done = {}, threading.Event()
+
+    def got(resource, res):
+        try:
+            box["text"] = bytes(resource.get_data_finish(res)).decode("utf-8", "replace")
+        except Exception:
+            box["text"] = ""
+        done.set()
+
+    def ask():
+        view = find_view(win.native)
+        resource = view.get_main_resource() if view else None
+        # Herkunft genau der Daten pruefen, die gelesen werden (nicht nur die Adresse beim Laden-Ereignis)
+        src = urllib.parse.urlparse(resource.get_uri() if resource else "")
+        if src.scheme != "https" or src.hostname != "www.epicgames.com" or not src.path.startswith("/id/api/redirect"):
+            resource = None
+        if resource is None:
+            box["text"] = ""
+            done.set()
+        else:
+            resource.get_data(None, got)
+        return False
+    GLib.idle_add(ask)
+    done.wait(10)
+    return box.get("text", "")
 
 
 class Api:
@@ -121,7 +225,11 @@ class Api:
     def settings(self):
         return {**settings.load(), "workerChoices": settings.WORKER_CHOICES, "speedChoices": settings.SPEED_CHOICES,
                 "ramGb": round(_total_ram_mib() / 1024),
-                "epicVaultDirs": epic_vault_dirs(), "autostart": autostart.get()}
+                "epicVaultDirs": epic_vault_dirs(), "autostart": autostart.get(),
+                "platform": "windows" if os.name == "nt" else "linux",
+                "gameRunners": [] if os.name == "nt" else proton.find(),
+                "antiCheat": [] if os.name == "nt" else [{"PROTON_EAC_RUNTIME": "EasyAntiCheat", "PROTON_BATTLEYE_RUNTIME": "BattlEye"}[k]
+                                                         for k in sorted(proton.anticheat_runtimes())]}
 
     @_safe
     def save_settings(self, changes):
@@ -175,19 +283,10 @@ class Api:
             if parsed.scheme != "https" or parsed.hostname != "www.epicgames.com" \
                     or not parsed.path.startswith("/id/api/redirect"):
                 return
-            # Adresse und Text in EINEM Skriptaufruf lesen und die Herkunft genau dieser Daten noch
-            # einmal pruefen - zwischen Laden-Ereignis und Auslesen koennte sonst eine andere Seite nachladen
-            try:
-                snap = win.evaluate_js("JSON.stringify({u: location.href, t: document.body.innerText})") or "{}"
-                snap = json.loads(snap) if isinstance(snap, str) else snap  # pywebview liefert teils schon ein Objekt
-                if not isinstance(snap, dict):
-                    raise ValueError
-            except (TypeError, ValueError):
-                return
-            src = urllib.parse.urlparse(snap.get("u") or "")
-            if src.scheme != "https" or src.hostname != "www.epicgames.com" or not src.path.startswith("/id/api/redirect"):
-                return
-            result = self._epic.login_with_text(snap.get("t") or "")
+            text = _page_text(win)  # prueft die Herkunft genau der gelesenen Daten
+            if not text:
+                return  # nicht Epics Abschlussseite - Fenster bleibt offen
+            result = self._epic.login_with_text(text)
             self._login_window = None
             win.destroy()
             self._window.evaluate_js(f"onEpicLogin({json.dumps(result)})")
@@ -279,6 +378,9 @@ class Api:
     # --- Unreal-Projekte ---------------------------------------------------
     def _engines(self):
         """Installierte Engines und DevKits (fuer Zuordnung und Projektsuche)."""
+        if not plat.WINDOWS:  # Linux: die selbst eingerichteten Linux-Engines
+            return [{"appName": f"linux:{e['short']}", "title": e["title"], "path": e["path"], "kind": "engine"}
+                    for e in linux_engines.engines()]
         lib = self._epic.library()["items"]
         return [{"appName": i["appName"], "title": i["title"], "path": i["path"], "kind": i["kind"]}
                 for i in lib if i["kind"] in ("engine", "tool") and i["installed"] and i.get("path")]
@@ -342,7 +444,7 @@ class Api:
 
     @_safe
     def add_project(self):
-        picked = webview.windows[0].create_file_dialog(
+        picked = _file_dialog(
             webview.OPEN_DIALOG, file_types=(tr("Unreal-Projekt") + " (*.uproject)",))
         if not picked:
             return {"cancelled": True}
@@ -351,7 +453,7 @@ class Api:
 
     @_safe
     def add_project_folder(self):
-        picked = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+        picked = _file_dialog(webview.FOLDER_DIALOG)
         if not picked:
             return {"cancelled": True}
         projects.add_folder(picked[0])
@@ -390,16 +492,159 @@ class Api:
 
     @_safe
     def choose_project(self):
-        picked = webview.windows[0].create_file_dialog(
+        picked = _file_dialog(
             webview.OPEN_DIALOG, file_types=(tr("Unreal-Projekt") + " (*.uproject)",))
         if not picked:
             return {"cancelled": True}
         return projects.describe(picked[0], self._engines()) or read_project(picked[0])
 
     @_safe
-    def choose_folder(self):
-        picked = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+    def choose_folder(self, start=None):
+        picked = _file_dialog(webview.FOLDER_DIALOG, start if isinstance(start, str) else None)
         return {"path": picked[0]} if picked else {"cancelled": True}
+
+    # --- Unreal Engine unter Linux (Download als ZIP von Epics Seite) -------------
+    def _linux_engine(self, path):
+        """Nur Engines, die der Launcher selbst kennt - nie ein beliebiger Pfad aus der Oberflaeche."""
+        return next((e for e in linux_engines.engines() if e["path"] == path), None)
+
+    @_safe
+    def linux_engines_list(self):
+        if plat.WINDOWS:
+            return {"engines": []}
+        latest = linux_engines.latest_known(self._epic.library()["items"])
+        return {"engines": linux_engines.engines(), "latest": latest, "import": linux_engines.import_status(),
+                "target": linux_engines.target_parent(), "targetSet": bool(settings.get("engineDir"))}
+
+    @_safe
+    def linux_engine_choose_dir(self):
+        """Ordner, in den Engines aus dem Launcher-Download kommen (nur Linux)."""
+        picked = _file_dialog(webview.FOLDER_DIALOG, linux_engines.target_parent())
+        if not picked:
+            return {"cancelled": True}
+        if not os.access(picked[0], os.W_OK):
+            return {"error": tr("In diesen Ordner darf der Launcher nicht schreiben.")}
+        saved = settings.save({"engineDir": picked[0]})
+        return saved if "error" in saved else {"ok": True, "target": linux_engines.target_parent()}
+
+    @_safe
+    def linux_engine_page(self):
+        """Epics Linux-Seite im Store-Bereich - mit der Anmeldung des Launchers.
+        Ueber einen einmaligen, kurzlebigen Austauschcode meldet Epic die Webseite selbst an,
+        das Passwort muss nicht noch einmal eingegeben werden. Klappt das nicht: Seite ohne Anmeldung."""
+        page = "https://www.unrealengine.com/linux"
+        try:
+            with self._epic._lock:
+                self._epic.core.login()
+                code = self._epic.core.egs.get_game_token().get("code")
+        except Exception as e:  # noqa: BLE001 - dann eben ohne automatische Anmeldung
+            debuglog.log("linux", "Austauschcode fehlgeschlagen", error=type(e).__name__)
+            code = None
+        if not code:
+            return {"url": page}
+        # Epic-Konto per Code anmelden, dann ueber Unreals eigene Anmeldung (laeuft danach ohne
+        # Rueckfrage durch) zurueck auf die Linux-Seite. Der Code steht nur in dieser Adresse fuer das
+        # eigene Browser-Element - nie im Protokoll.
+        then = "https://www.unrealengine.com/login?" + urllib.parse.urlencode({"state": page})
+        return {"url": "https://www.epicgames.com/id/exchange?" + urllib.parse.urlencode(
+            {"exchangeCode": code, "redirectUrl": then})}
+
+    @_safe
+    def linux_engine_uninstall(self, path):
+        e = self._linux_engine(path)
+        if not e:
+            return {"error": tr("Engine nicht gefunden.")}
+        if cleanup.editor_running():
+            return {"error": tr("Bitte zuerst den Unreal Editor schließen.")}
+        res = linux_engines.uninstall(e["path"])
+        if "error" in res:
+            return {"error": tr({"busy": "Es wird gerade eine Engine geladen oder eingerichtet.",
+                                 "unsafe": "Dieser Ordner wird aus Sicherheitsgründen nicht gelöscht: {path}"}
+                                .get(res["error"], res["error"]), path=e["path"])}
+        return res
+
+    @_safe
+    def linux_engine_move(self, path):
+        """Engine verschieben: Zielordner waehlen, dann im Hintergrund (Fortschritt unter Downloads)."""
+        e = self._linux_engine(path)
+        if not e:
+            return {"error": tr("Engine nicht gefunden.")}
+        if cleanup.editor_running():
+            return {"error": tr("Bitte zuerst den Unreal Editor schließen.")}
+        picked = _file_dialog(webview.FOLDER_DIALOG, os.path.dirname(e["path"]))
+        if not picked:
+            return {"cancelled": True}
+        res = linux_engines.move(e["path"], picked[0])
+        if "error" in res:
+            errors = {"busy": "Es wird gerade eine Engine geladen oder eingerichtet.",
+                      "noparent": "Der Zielordner existiert nicht.",
+                      "notwritable": "In diesen Ordner darf der Launcher nicht schreiben.",
+                      "same": "Die Engine liegt schon in diesem Ordner.",
+                      "inside": "Eine Engine lässt sich nicht in ihren eigenen Ordner verschieben.",
+                      "exists": "Im Zielordner gibt es schon einen Ordner mit diesem Namen: {dest}",
+                      "space": "Zu wenig Speicherplatz – es werden etwa {need} GB gebraucht.",
+                      "unsafe": "Dieser Ordner wird aus Sicherheitsgründen nicht verschoben: {path}"}
+            return {"error": tr(errors.get(res["error"], res["error"]), dest=res.get("dest", ""),
+                                need=res.get("needGb", ""), path=e["path"])}
+        return res
+
+    @_safe
+    def linux_engine_add(self):
+        picked = _file_dialog(webview.FOLDER_DIALOG)
+        if not picked:
+            return {"cancelled": True}
+        res = linux_engines.add(picked[0])
+        if "error" in res:
+            return {"error": tr("In diesem Ordner liegt keine Unreal Engine für Linux (Engine/Binaries/Linux/UnrealEditor fehlt).")}
+        return res
+
+    @_safe
+    def linux_engine_forget(self, path):
+        e = self._linux_engine(path)
+        return linux_engines.forget(e["path"]) if e else {"error": tr("Engine nicht gefunden.")}
+
+    @_safe
+    def linux_engine_start(self, path):
+        e = self._linux_engine(path)
+        if not e or not linux_engines.start(e["path"]):
+            return {"error": tr("Engine nicht gefunden.")}
+        launch.record(f"linux:{e['short']}", e["title"], "engine")
+        return {"ok": True}
+
+    @_safe
+    def linux_engine_desktop(self, path, on):
+        e = self._linux_engine(path)
+        if not e:
+            return {"error": tr("Engine nicht gefunden.")}
+        return linux_engines.add_desktop(e["path"]) if on else linux_engines.remove_desktop(e["short"])
+
+    @_safe
+    def linux_engine_import(self):
+        """ZIP von Epic waehlen, dann den Ordner, in dem die Engine landen soll."""
+        zipf = _file_dialog(webview.OPEN_DIALOG, os.path.join(os.path.expanduser("~"), "Downloads"),
+                            file_types=(tr("ZIP-Archiv") + " (*.zip)",))
+        if not zipf:
+            return {"cancelled": True}
+        parent = _file_dialog(webview.FOLDER_DIALOG, linux_engines.target_parent())
+        if not parent:
+            return {"cancelled": True}
+        res = linux_engines.import_start(zipf[0], parent[0])
+        errors = {"busy": "Es wird schon eine Engine eingerichtet.", "nozip": "Bitte eine ZIP-Datei wählen.",
+                  "noparent": "Der Zielordner existiert nicht.", "badzip": "Die ZIP-Datei ist beschädigt oder unvollständig.",
+                  "notengine": "Diese ZIP-Datei enthält keine Unreal Engine für Linux.",
+                  "exists": "Im Zielordner gibt es schon einen Ordner mit diesem Namen: {dest}",
+                  "space": "Zu wenig Speicherplatz – es werden etwa {need} GB gebraucht."}
+        if "error" in res:
+            return {"error": tr(errors[res["error"]], dest=res.get("dest", ""), need=res.get("needGb", ""))}
+        return res
+
+    @_safe
+    def linux_engine_import_status(self):
+        return linux_engines.import_status()
+
+    @_safe
+    def linux_engine_import_cancel(self):
+        return linux_engines.import_cancel()
 
     @_safe
     def fab_plan(self, asset_id, artifact_id, target):
@@ -426,6 +671,8 @@ class Api:
             return p
         if self._fab_compat(p["kind"], asset_id, artifact_id, target)["state"] != "ok" and not override:
             return {"error": tr("Die Asset-Version passt nicht zur Engine des Ziels.")}
+        if p.get("linux") == "none":  # Pruefung im Backend - die Oberflaeche kann sie nicht umgehen
+            return {"error": tr("Dieses Asset enthält nur Windows-Dateien und lässt sich unter Linux nicht verwenden.")}
         return self._downloads.add("fab", artifact_id, p["title"], label=p["actionKey"], fab={
             "kind": p["kind"], "target": target, "projectName": p["projectName"], "overwrite": bool(overwrite),
             "source": p["source"], "sourcePath": p["sourcePath"], "version": p["version"], "viaFab": p.get("viaFab"),
@@ -492,7 +739,7 @@ class Api:
     def self_update(self, force=False):
         res = selfupdate.check(APP_VERSION, force)
         # nur die installierte exe kann sich selbst ersetzen - aus dem Quellcode (Start.bat) nur Hinweis
-        res["canInstall"] = bool(getattr(sys, "frozen", False) and res["setup"])
+        res["canInstall"] = bool(selfupdate.can_install() and res["setup"])
         return res
 
     @_safe
@@ -508,7 +755,7 @@ class Api:
     def install_self_update(self):
         info = selfupdate.check(APP_VERSION)
         debuglog.log("selfupdate", "Update angefordert", current=APP_VERSION, latest=info.get("latest"))
-        if not (getattr(sys, "frozen", False) and info["setup"]):
+        if not (selfupdate.can_install() and info["setup"]):
             return {"error": tr("Kein Update zum Installieren.")}
         try:
             path = selfupdate.download(info)
@@ -532,7 +779,7 @@ class Api:
     # --- Downloads -----------------------------------------------------------
     @_safe
     def choose_install_dir(self):
-        picked = webview.windows[0].create_file_dialog(webview.FOLDER_DIALOG)
+        picked = _file_dialog(webview.FOLDER_DIALOG, settings.get("installDir"))
         if not picked:
             return {"cancelled": True}
         return settings.save({"installDir": picked[0]})
@@ -803,7 +1050,9 @@ class Api:
 
     @_safe
     def downloads_list(self):
-        return {"jobs": self._downloads.list()}
+        jobs = self._downloads.list()
+        engine = None if plat.WINDOWS else linux_engines.as_job()
+        return {"jobs": jobs + [engine] if engine else jobs}
 
     @_safe
     def close_app(self):
@@ -814,6 +1063,8 @@ class Api:
 
     @_safe
     def download_log(self, job_id):
+        if job_id == linux_engines.JOB_ID:
+            return {"lines": []}
         return self._downloads.log(job_id)
 
     @_safe
@@ -822,6 +1073,8 @@ class Api:
 
     @_safe
     def cancel_download(self, job_id):
+        if job_id == linux_engines.JOB_ID:
+            return linux_engines.import_cancel()
         return self._downloads.cancel(job_id)
 
     @_safe
@@ -834,6 +1087,8 @@ class Api:
 
     @_safe
     def clear_downloads(self):
+        if not plat.WINDOWS:
+            linux_engines.clear_finished()
         return self._downloads.clear_finished()
 
     @_safe
@@ -843,6 +1098,9 @@ class Api:
             return {"error": tr("Nicht installiert.")}
         if item["kind"] == "game":
             problem = launch.start_game(app_name, item["title"], item.get("source"))
+            if problem == "NO_RUNNER":
+                return {"error": tr("Spiele laufen unter Linux über Proton oder Wine. Bitte zuerst in den Einstellungen unter „Spiele starten mit“ eine Version wählen."),
+                        "noRunner": True}
             return {"error": tr("Spiel konnte nicht gestartet werden: {msg}", msg=problem)} if problem else {"ok": True}
         if not launch.start(app_name, item["title"], item["kind"], item["path"]):
             return {"error": tr("Startprogramm nicht gefunden.")}
@@ -895,16 +1153,18 @@ class Api:
     def home_storage(self):
         """Laufwerke, auf denen Installiertes liegt, und Platz der Fab-Downloads."""
         lib = self._epic.library()["items"]
-        roots = {os.path.splitdrive(p)[0].upper() + os.sep for p in
-                 [i["path"] for i in lib if i.get("installed") and i.get("path")] + list(epic_vault_dirs())
-                 + [settings.get("installDir")] if p and os.path.splitdrive(p)[0]}
+        paths = [i["path"] for i in lib if i.get("installed") and i.get("path")] + list(epic_vault_dirs())             + [settings.get("installDir")]
+        if plat.WINDOWS:
+            roots = {os.path.splitdrive(p)[0].upper() + os.sep for p in paths if p and os.path.splitdrive(p)[0]}
+        else:  # Linux: keine Laufwerksbuchstaben - die Datentraeger (Einhaengepunkte), dazu der Fab-Zwischenordner
+            roots = {plat.volume_root(p) for p in paths + [settings.get("vaultDir")] if p}
         drives = []
         for root in sorted(roots):
             try:
                 use = shutil.disk_usage(root)
             except OSError:  # Laufwerk gerade nicht da
                 continue
-            drives.append({"drive": root.rstrip(os.sep), "totalGb": round(use.total / 1024 ** 3), "freeGb": round(use.free / 1024 ** 3),
+            drives.append({"drive": root.rstrip(os.sep) or root, "totalGb": round(use.total / 1024 ** 3), "freeGb": round(use.free / 1024 ** 3),
                            "usedPct": round(100 * (use.total - use.free) / use.total) if use.total else 0})
         return {"drives": drives, "vaultMb": round(vault.used_space() / 1048576)}
 
@@ -918,8 +1178,7 @@ class Api:
         # Explorer: ein Ordner wird angezeigt, nie etwas ausgefuehrt
         path = os.path.normpath(str(path or ""))
         if os.path.isabs(path) and not path.startswith(("\\\\", "//")) and os.path.isdir(path):
-            explorer = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe")  # voller Pfad
-            subprocess.Popen([explorer, path], close_fds=True)
+            plat.open_folder(path)
         return {"ok": True}
 
 
@@ -974,9 +1233,59 @@ def _crash_log():
 _instance = {}  # Windows-Handles der laufenden Instanz (duerfen nicht freigegeben werden)
 
 
+def _first_instance_posix(on_wake):
+    """Linux: Sperrdatei (fcntl, faellt beim Beenden/Absturz von selbst weg) + lokaler Socket
+    zum Wecken. Beides liegt im eigenen Datenordner, nur fuer diesen Benutzer lesbar."""
+    import fcntl
+    import socket
+    os.makedirs(DATA_DIR, mode=0o700, exist_ok=True)
+    sock_path = os.path.join(DATA_DIR, "instance.sock")
+    lock = open(os.path.join(DATA_DIR, "instance.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        try:  # die laufende Instanz nach vorn holen
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(3)
+                s.connect(sock_path)
+                s.sendall(b"show")
+        except OSError:
+            pass
+        return False
+    _instance["lock"] = lock  # offen halten = Sperre halten
+    try:
+        os.remove(sock_path)  # Rest eines abgestuerzten Laufs
+    except FileNotFoundError:
+        pass
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(sock_path)
+    os.chmod(sock_path, 0o600)
+    server.listen(2)
+    _instance["sock"] = server
+
+    def serve():
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            with conn:
+                conn.settimeout(2)
+                try:
+                    if conn.recv(16) == b"show":
+                        on_wake()
+                except OSError:
+                    pass
+    threading.Thread(target=serve, daemon=True).start()
+    return True
+
+
 def _first_instance(on_wake):
     """Nur ein Launcher je Benutzer und Datenordner. Laeuft schon einer (z. B. still im
     Infobereich nach dem Windows-Start), wird der nach vorn geholt und False geliefert."""
+    if os.name != "nt":
+        return _first_instance_posix(on_wake)
     import ctypes
     import hashlib
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -1005,9 +1314,13 @@ def _first_instance(on_wake):
 
 def _bring_to_front(window):
     """Fenster zeigen, wiederherstellen und nach vorn holen (aus dem Infobereich oder minimiert)."""
-    from System import Action
     window.show()
     window.restore()
+    if os.name != "nt":
+        from gi.repository import GLib
+        GLib.idle_add(lambda: window.native.present() and False)  # GTK: nach vorn holen
+        return
+    from System import Action
     form = window.native
     form.Invoke(Action(lambda: (form.Activate(), form.BringToFront())))
 
@@ -1041,8 +1354,9 @@ def main(selftest=None):
     window = webview.create_window("Siccora Launcher", os.path.join(HERE, "ui", "index.html"), js_api=api,
                                    width=start_w, height=start_h, min_size=(960, 600), background_color="#15110E",
                                    hidden=start_hidden)
-    api._store = StorePanel(window)
-    api._account = StorePanel(window)
+    panel = StorePanel if os.name == "nt" else GtkStorePanel
+    api._store = panel(window)
+    api._account = panel(window)
     api._window = window
     holder["show"] = lambda: _bring_to_front(window)
 
@@ -1068,17 +1382,22 @@ def main(selftest=None):
                 api._tray.notify(tr("Der Launcher läuft im Infobereich weiter."))
             return False
         # laufende Downloads nicht still abwuergen
-        if api._downloads.active() and not api._close_confirmed:
+        if (api._downloads.active() or (not plat.WINDOWS and linux_engines.busy())) and not api._close_confirmed:
             threading.Thread(target=ask_close, daemon=True).start()  # hier nicht warten: das ist der Fenster-Thread
             return False
         debuglog.log("start", "Launcher wird beendet", laufzeit_min=round((time.time() - started) / 60, 1))
-        api._downloads.shutdown()
+        _shutdown(api)
         if api._tray:
             api._tray.close()  # jetzt, solange die Nachrichtenschleifen noch laufen
+        # Haengt das Abbauen des Fensters, bliebe ein unsichtbarer Prozess zurueck - der haelt die
+        # Einzel-Instanz-Sperre, und der naechste Start taete scheinbar nichts. Spaetestens dann hart beenden.
+        threading.Thread(target=_exit_after, args=(8,), daemon=True).start()
         return True
 
     def on_started():
         # erst jetzt: die Windows-Bausteine (.NET) laedt pywebview beim Start
+        if os.name != "nt":
+            return _after_start_common()  # TODO Linux (Phase 1): Infobereich, Abmelde-Ereignis
         try:
             # Herunterfahren/Abmelden/Installer-Update: nie aufhalten (kein Verstecken, keine Rueckfrage) -
             # laufende Downloads werden pausiert und lassen sich spaeter fortsetzen
@@ -1090,6 +1409,9 @@ def main(selftest=None):
             api._tray = Tray(os.path.join(HERE, "ui", "siccora.ico"), holder["show"], quit_from_tray, _tray_texts())
         except Exception:
             traceback.print_exc()  # ohne Symbol weiter - das X beendet dann normal
+        _after_start_common()
+
+    def _after_start_common():
         # einmal nach dem Start: wo gibt es ueberhaupt "Optionen"? (nur fuer neue/aktualisierte Versionen)
         threading.Thread(target=lambda: _quiet(components.refresh_options, api._epic), daemon=True).start()
         # Meldungen an den Epic Launcher nachholen, die warten mussten, weil er offen war
@@ -1123,11 +1445,36 @@ def main(selftest=None):
     # System-Browser landete der Anmeldecode sonst dort, und der Launcher bekam ihn nie.
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
     try:
-        webview.start(on_started, gui="edgechromium", debug=bool(os.environ.get("SICCORA_DEBUG")),
+        webview.start(on_started, gui="edgechromium" if os.name == "nt" else "gtk", debug=bool(os.environ.get("SICCORA_DEBUG")),
                       private_mode=False, storage_path=os.path.join(DATA_DIR, "webview"), http_port=free_port())
+    except Exception:  # noqa: BLE001 - nur protokollieren, beendet wird trotzdem
+        traceback.print_exc()
     finally:
         if api._tray:
-            api._tray.close()
+            _quiet(api._tray.close)
+    # Fenster zu: alles beenden, was zum Launcher gehoert, und den Prozess wirklich verlassen -
+    # sonst koennen Hintergrund-Threads ihn am Leben halten (unsichtbar, mit Einzel-Instanz-Sperre).
+    # Vom Launcher gestartete Spiele und Editoren laufen eigenstaendig weiter.
+    _shutdown(api)
+    _exit_after(0)
+
+
+def _shutdown(api):
+    """Alles anhalten, was zum Launcher gehoert (mehrfacher Aufruf ist harmlos)."""
+    _quiet(api._downloads.shutdown)  # Downloads pausieren, Legendary-Prozesse samt Kindern beenden
+    if not plat.WINDOWS:
+        _quiet(linux_engines.shutdown)  # laufender Engine-Download: abbrechen, halbe Datei weg
+
+
+def _exit_after(seconds):
+    if seconds:
+        time.sleep(seconds)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001
+            pass
+    os._exit(0)
 
 
 def _selftest(window, out_file):
@@ -1145,9 +1492,24 @@ def _selftest(window, out_file):
             meta: document.querySelector('#meta').textContent,
             cards: document.querySelectorAll('.card.project').length,
             thumbs: document.querySelectorAll('.card.project img').length})""")
+        result = {"version": APP_VERSION, "frozen": bool(getattr(sys, "frozen", False)),
+                  "ui": json.loads(state), "projects": json.loads(proj)}
+        try:  # Legendary entschluesselt Chunks/Manifeste mit AES-GCM - sind die Krypto-Teile im Paket?
+            from Cryptodome.Cipher import AES
+            ct, tag = AES.new(bytes(32), AES.MODE_GCM, nonce=bytes(12)).encrypt_and_digest(b"siccora")
+            result["crypto"] = AES.new(bytes(32), AES.MODE_GCM, nonce=bytes(12)).decrypt_and_verify(ct, tag) == b"siccora"
+        except Exception as e:  # noqa: BLE001
+            result["crypto"] = f"error {e!r}"
+        if os.name != "nt":  # Linux: kann WebKit verschluesselt laden (Epic-Login, Store)? -> GIO-TLS-Modul
+            try:
+                from gi.repository import Gio
+                result["tls"] = bool(Gio.TlsBackend.get_default().supports_tls())
+            except Exception as e:  # noqa: BLE001
+                result["tls"] = f"error {e!r}"
+            result["env"] = {k: os.environ.get(k) for k in ("GIO_MODULE_DIR", "GIO_EXTRA_MODULES", "GI_TYPELIB_PATH",
+                                                            "LD_LIBRARY_PATH")}
         with open(out_file, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"version": APP_VERSION, "frozen": bool(getattr(sys, "frozen", False)),
-                                "ui": json.loads(state), "projects": json.loads(proj)}))
+            f.write(json.dumps(result))
         window.destroy()
     return run
 

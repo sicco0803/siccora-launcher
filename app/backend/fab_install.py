@@ -109,6 +109,22 @@ def project_folder_name(files, title):
     return re.sub(r"[^A-Za-z0-9_]", "", title or "FabProjekt") or "FabProjekt"
 
 
+def linux_support(kind, files):
+    """Laeuft das unter Linux? Nur fuer Code-Plugins und komplette Projekte (Inhalte sind plattformunabhaengig).
+    "ok" = fertige Linux-Dateien dabei, "compile" = nur Quelltext (der Editor kompiliert beim ersten Oeffnen),
+    "none" = nur Windows-Dateien - laeuft unter Linux nicht, None = egal."""
+    if kind not in ("CODE_PLUGIN", "COMPLETE_PROJECT"):
+        return None
+    names = [f.replace("\\", "/") for f in files]
+    if not any("/Binaries/" in f or f.startswith("Binaries/") or "/Source/" in f or f.startswith("Source/") for f in names):
+        return None  # reines Inhalts-Projekt/-Plugin ohne Code
+    if any("/Binaries/Linux/" in f or f.startswith("Binaries/Linux/") for f in names):
+        return "ok"
+    if any("/Source/" in f or f.startswith("Source/") for f in names):
+        return "compile"
+    return "none"
+
+
 def plan(service, asset_id, artifact_id, target):
     item = service.fab_item(asset_id)
     if not item:
@@ -141,6 +157,7 @@ def plan(service, asset_id, artifact_id, target):
         "downloadMb": 0 if src else sum(c.file_size for c in manifest.chunk_data_list.elements) / 1024 / 1024,
         # kommt nicht ueber Epics Asset-Liste: der Download braucht diese Angaben
         "viaFab": {"asset": item["id"], "namespace": item["namespace"], "title": item["title"]} if via_fab else None,
+        "linux": None if os.name == "nt" else linux_support(kind, [rel for rel, _ in pairs] or list(files)),
     }
 
 

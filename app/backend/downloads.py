@@ -23,6 +23,7 @@ from .epic import DATA_DIR, legendary_dir, write_json
 from . import settings
 from .fab_install import copy_into_place
 from .i18n import tr
+from . import plat
 from .vault import mark_kept
 
 if getattr(sys, "frozen", False):
@@ -30,12 +31,12 @@ if getattr(sys, "frozen", False):
     LEGENDARY = [sys.executable, "--lgd", "-A", "120"]
     BRIDGE = [sys.executable, "--bridge"]
 else:
-    PY = os.path.join(os.path.dirname(sys.executable), "python.exe")
+    PY = plat.python_exe()
     LEGENDARY = [PY, os.path.join(os.path.dirname(__file__), "lgd_run.py"), "-A", "120"]  # -A: API-Timeout
     BRIDGE = [PY, os.path.join(os.path.dirname(__file__), "egl_bridge.py")]
 JOBS_FILE = os.path.join(DATA_DIR, "jobs.json")
 OPEN = ("queued", "running", "paused")  # noch nicht erledigt
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+NO_WINDOW = plat.NO_WINDOW
 
 RE_PROGRESS = re.compile(r"= Progress: ([\d.]+)%.*ETA: (\d+:\d+:\d+)")
 RE_SPEED = re.compile(r"\+ Download\s+- ([\d.]+) MiB/s \(raw\)")
@@ -593,7 +594,7 @@ class Downloads:
                 return False
             proc = self._procs[job["id"]] = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
-                creationflags=NO_WINDOW, text=True, encoding="utf-8", errors="replace")
+                text=True, encoding="utf-8", errors="replace", **plat.child_kwargs())
         began = time.time()
         debuglog.job_line(job, f">>> {' '.join(os.path.basename(c) if os.path.isabs(c) else c for c in cmd)}")
         quiet = 0.0
@@ -802,19 +803,7 @@ def egl_pending_add(app):
 
 
 def _total_ram_mib():
-    import ctypes
-
-    class MEMORYSTATUSEX(ctypes.Structure):
-        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
-    st = MEMORYSTATUSEX()
-    st.dwLength = ctypes.sizeof(st)
-    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
-        return 0
-    return st.ullTotalPhys // 1048576
+    return plat.total_ram_mib()
 
 
 def _shm_args(needed_mib, last=False):
@@ -908,4 +897,4 @@ def _lane(job):
 
 def _kill_tree(proc):
     """Legendary startet eigene Download-Prozesse - alle mitbeenden."""
-    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+    plat.kill_tree(proc)

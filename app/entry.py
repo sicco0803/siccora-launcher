@@ -55,7 +55,25 @@ def _bridge():
     return egl_bridge.main()
 
 
+def _linux_system_gtk():
+    """Linux-Paket: GTK/WebKit samt TLS-Modulen kommen vom System. PyInstallers gi/gio-Haken haben
+    die Suchpfade aber auf das Paket umgebogen, wo diese Teile bewusst fehlen - ohne Korrektur
+    fehlt z. B. das TLS-Modul ("TLS support not available" beim Epic-Login). Muss hier passieren:
+    die Haken laufen vor unserem Code, und GIO liest die Pfade erst beim ersten Gebrauch."""
+    if os.name == "nt" or not getattr(sys, "frozen", False):
+        return
+    for name in ("GIO_MODULE_DIR", "GDK_PIXBUF_MODULE_FILE", "GDK_PIXBUF_MODULEDIR", "GTK_DATA_PREFIX",
+                 "GTK_EXE_PREFIX", "GTK_PATH", "GI_TYPELIB_PATH", "GSETTINGS_SCHEMA_DIR"):
+        os.environ.pop(name, None)
+    # Hilfsprozesse von WebKit sollen die Systembibliotheken laden, nicht die des Pakets
+    if "LD_LIBRARY_PATH_ORIG" in os.environ:
+        os.environ["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH_ORIG"]
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+
+
 if __name__ == "__main__":
+    _linux_system_gtk()
     try:
         multiprocessing.freeze_support()  # Legendarys Download-Arbeiter starten diese exe erneut
     except Exception:  # noqa: BLE001

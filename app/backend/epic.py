@@ -16,10 +16,11 @@ import traceback
 import requests
 from legendary.core import LegendaryCore
 
+from . import plat
 from . import debuglog
 from .i18n import tr
 
-DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SiccoraLauncher")
+DATA_DIR = plat.data_dir()
 _PROGRAMDATA = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
 EGL_INSTALLED = os.path.join(_PROGRAMDATA, "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat")
 EGL_ITEMS = os.path.join(_PROGRAMDATA, "Epic", "EpicGamesLauncher", "Data", "Manifests")

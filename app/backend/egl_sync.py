@@ -24,18 +24,25 @@ import shutil
 import subprocess
 import time
 
+try:  # im Paket und als Skript (egl_bridge)
+    from . import plat
+except ImportError:
+    import plat
+
 PROGRAMDATA = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
 ITEMS_DIR = os.path.join(PROGRAMDATA, "Epic", "EpicGamesLauncher", "Data", "Manifests")
 PENDING_DIR = os.path.join(ITEMS_DIR, "Pending")
 INSTALLED_DAT = os.path.join(PROGRAMDATA, "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat")
 EGL_SAVED = os.path.join(os.environ.get("LOCALAPPDATA", ""), "EpicGamesLauncher", "Saved")
-BACKUP_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SiccoraLauncher", "egl-backup")
+BACKUP_DIR = os.path.join(plat.data_dir(), "egl-backup")
 
 RE_COMPONENTS = re.compile(r"BinaryId \[[0-9a-f]+:[0-9a-f]+:([0-9A-Za-z_.\-]+):[^\]]*\] .{1,3} using validated components: \[([^\]]*)\]")
 RE_TAGS = re.compile(r"BinaryId \[[0-9a-f]+:[0-9a-f]+:([0-9A-Za-z_.\-]+):[^\]]*\] .{1,3} resolved tags: \[([^\]]*)\]")
 
 
 def egl_running():
+    if not plat.WINDOWS:
+        return False  # den Epic Games Launcher gibt es unter Linux nicht
     try:
         out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq EpicGamesLauncher.exe", "/NH"], capture_output=True,
                              text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout

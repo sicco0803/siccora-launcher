@@ -1,7 +1,7 @@
 # Siccora Launcher
 
 A lightweight replacement for the Epic Games Launcher, built for working with
-Unreal Engine, DevKits and Fab. Windows only.
+Unreal Engine, DevKits and Fab. For Windows and Linux.
 
 Developed and maintained by Mike Rieckhoff ([@sicco0803](https://github.com/sicco0803)).
 
@@ -56,6 +56,8 @@ Developed and maintained by Mike Rieckhoff ([@sicco0803](https://github.com/sicc
   providers
 - **Launcher updates** from GitHub releases, with patch notes shown before
   updating; only signed setups with a matching checksum are installed
+- **Designs:** Siccora (default), Modern, Cinematic, Light and Sand; Cinematic
+  can keep the side menu always expanded
 - English, German, French, Spanish, Italian, Polish, Portuguese, Dutch; settings,
   download speed limit
 - ~200 MB RAM, 0 % CPU when idle
@@ -77,13 +79,28 @@ Releases are code-signed (publisher: Open Source Developer Mike Rieckhoff).
 Windows SmartScreen may still warn while a new release builds up reputation
 ("More info" → "Run anyway").
 
-### Linux or macOS?
+### Linux
 
-Siccora Launcher is Windows-only for now. A Linux version (and maybe macOS) is
-on the idea list – focused on Unreal Engine, Fab assets and projects, since
-DevKits are Windows-only. **Would you use it?** Tell us in
-[this discussion](https://github.com/sicco0803/siccora-launcher/discussions/1) –
-it helps decide whether it gets built.
+Download `SiccoraLauncher-<version>-x86_64.AppImage`, make it executable and
+start it (tested on Ubuntu and Linux Mint). It needs WebKitGTK 4.1, which most
+desktops already have (Ubuntu/Mint: `sudo apt install gir1.2-webkit2-4.1`).
+
+- **Unreal Engine for Linux:** Epic offers it only on its Linux download page.
+  The launcher opens that page signed in, then downloads, sets up and cleans up
+  automatically; engines can be launched, moved and uninstalled
+- **Fab library, store and UE projects** work just like on Windows. DevKits are
+  Windows-only
+- **Games (experimental):** Epic ships games only for Windows; on Linux they run
+  through Proton (Steam's Proton or Proton-GE) or Wine, which the launcher finds
+  by itself. Each game gets its own prefix. If Steam's EasyAntiCheat and
+  BattlEye runtimes are installed (Steam → Library → Tools), they are used too.
+  Not every game works
+- **Updates** are only installed with a valid Ed25519 signature (`.sig` next to
+  the AppImage in the release)
+
+Data is stored in `~/.local/share/SiccoraLauncher` (or `$XDG_DATA_HOME`).
+
+macOS is not planned for now.
 
 ## Development
 
@@ -118,13 +135,17 @@ app/
     crashes.py         crash reports explained, text cleanup for "Ask AI"
     selfupdate.py      launcher updates from GitHub releases
     signcheck.py       code signature check of update files (Windows API)
+    linux_engines.py   Unreal Engine for Linux: download, setup, move, uninstall
+    proton.py          Proton/Wine for games on Linux (incl. anti-cheat runtimes)
+    plat.py            platform differences (folders, file dialogs, Windows/Linux)
+    release_keys.py    trusted keys for signed Linux updates (ed25519.py)
     tray.py            icon in the notification area
     autostart.py       start with Windows
     settings.py        settings
     i18n.py            translations (backend)
   ui/                  user interface (HTML/CSS/JS, i18n.js)
   dev_server.py        browser preview (development only, localhost only)
-packaging/             PyInstaller spec, Inno Setup script, build script
+packaging/             PyInstaller specs, Inno Setup script, build scripts (Windows, Linux)
 spike/                 feasibility test + Python environment
 ```
 
@@ -159,6 +180,9 @@ Creates in `dist\`:
 - `SiccoraLauncher-<version>-portable.zip`: unpack and run
 - `SiccoraLauncher-<version>-Setup.exe`: installer (requires Inno Setup 6)
 
+The Linux AppImage is built by `packaging/build-linux.sh` (on Linux / in CI) and
+signed with `packaging/sign_appimage.py`.
+
 New version: raise `APP_VERSION` in `app/main.py` and run `build.ps1`. The new
 setup installs over the old one (fixed `AppId` in `packaging/installer.iss`,
 never change it). Sign-in, settings and library are kept; uninstalling removes
@@ -174,3 +198,6 @@ It uses Epic's unofficial interfaces through
 [Legendary](https://github.com/derrod/legendary) (GPL-3.0). Not affiliated with
 or endorsed by Epic Games. Unreal Engine, Fab and Epic Games Store are
 trademarks of Epic Games, Inc.
+
+The bundled Inter font is licensed under the SIL Open Font License 1.1
+(`app/ui/fonts/Inter-OFL.txt`).

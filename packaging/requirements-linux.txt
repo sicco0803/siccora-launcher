@@ -1,0 +1,22 @@
+# Feste Paketversionen fuer den Linux-Build (GitHub, Ubuntu 22.04 - siehe .github/workflows/linux-appimage.yml).
+# Gleiche Versionen wie requirements.txt (Windows), dazu PyGObject/pycairo fuer GTK.
+# PyGObject 3.50 nutzt girepository-1.0: vorhanden auf Ubuntu 22.04 bis 26.04 und Mint 21/22.
+altgraph==0.17.5
+bottle==0.13.4
+certifi==2026.10.23
+charset-normalizer==3.5.2
+filelock==4.2.9
+idna==3.20
+legendary-gl==0.21.1
+packaging==26.3
+proxy_tools==0.1.0
+pycairo==1.27.0
+pycryptodomex==3.24.1
+PyGObject==3.50.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.9
+pywebview==6.2.1
+requests==2.34.2
+setuptools==84.2.1
+typing_extensions==4.16.0
+urllib3==2.8.0

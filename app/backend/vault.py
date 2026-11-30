@@ -18,6 +18,7 @@ import stat
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
+from . import plat
 from . import settings
 
 KEPT_MARKER = ".siccora-version"
@@ -248,12 +249,7 @@ def local_assets(core, fab_items):
 
 
 def _epic_launcher_running():
-    try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq EpicGamesLauncher.exe", "/NH"], capture_output=True,
-                             text=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return "EpicGamesLauncher.exe" in out
+    return plat.is_running("EpicGamesLauncher.exe")
 
 
 def _force(func, path, _exc):
@@ -292,10 +288,26 @@ def delete_local(key, installed, in_use):
         shutil.rmtree(trash, onerror=_force)
     except OSError:
         return {"error": "Der Ordner konnte nicht vollständig gelöscht werden."}
+    forget_space()  # Fab-Downloads sind kleiner geworden
     return {"ok": True, "sizeMb": round(size / 1048576, 1)}
 
 
-def used_space():
-    """Platz, den Fab-Downloads im Vault und in den behaltenen Assets belegen (Bytes)."""
+_space = {"at": 0.0, "bytes": None}
+SPACE_TTL = 60  # Sekunden
+
+
+def used_space(fresh=False):
+    """Platz, den Fab-Downloads im Vault und in den behaltenen Assets belegen (Bytes).
+    Das Nachzaehlen geht durch alle Dateien (bei Mike ~50 GB) und lastet den Python-Teil spuerbar aus -
+    deshalb hoechstens einmal pro Minute, sonst der gemerkte Wert (Loeschen setzt ihn zurueck)."""
+    import time
+    if not fresh and _space["bytes"] is not None and time.time() - _space["at"] < SPACE_TTL:
+        return _space["bytes"]
     with ThreadPoolExecutor(8) as pool:
-        return sum(size for size, _ in pool.map(lambda e: _size(e[3]), _entries()))
+        total = sum(size for size, _ in pool.map(lambda e: _size(e[3]), _entries()))
+    _space.update(at=time.time(), bytes=total)
+    return total
+
+
+def forget_space():
+    _space["bytes"] = None

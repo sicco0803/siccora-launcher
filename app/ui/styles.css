@@ -88,6 +88,11 @@ main { overflow-y: auto; padding: 24px 32px 48px; }
 .tools { margin-left: auto; display: flex; gap: 8px; }
 input[type=search], select, textarea { background: var(--surface); border: 1px solid var(--line);
   padding: 8px 10px; outline: none; }
+/* Linux (WebKitGTK): Auswahlfelder sonst im hellen GTK-Stil */
+:root[data-platform="linux"] select { color-scheme: dark; -webkit-appearance: none; appearance: none; padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
+:root[data-platform="linux"] select option, :root[data-platform="linux"] select optgroup { background: var(--surface); color: var(--ink); }
 input[type=search] { width: 240px; }
 input:focus, select:focus, textarea:focus { border-color: var(--brand); }
 .meta { color: var(--faint); font-size: 12px; margin: 6px 0 20px; min-height: 18px; }

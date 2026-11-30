@@ -24,6 +24,8 @@ def _legendary_workers():
         return 16
 
 
+THEMES = ("siccora", "modern", "cinematic", "light", "sand")  # siccora = Standard
+
 DEFAULTS = {
     "language": None,          # None = beim ersten Start die Windows-Sprache
     "showGames": True,
@@ -35,6 +37,10 @@ DEFAULTS = {
     "keepAssets": False,       # geladene Fab-Assets im Zwischenordner behalten (wie Epics Vault)
     "closeToTray": False,      # X versteckt nur das Fenster, der Launcher laeuft im Infobereich weiter
     "verifyAfter": True,       # Nachkontrolle nach Installation/Update wie beim Epic Launcher
+    "gameRunner": None,        # nur Linux: Proton/Wine fuer Spiele (Pfad, wie proton.find() ihn liefert)
+    "engineDir": None,         # nur Linux: Ziel fuer Engines aus dem Launcher-Download (None = Installationsordner bzw. ~/UnrealEngine)
+    "theme": "siccora",        # Design der Oberflaeche (THEMES)
+    "menuExpanded": False,     # Design "cinematic": Menue immer ausgeklappt statt nur beim Darueberfahren
 }
 
 
@@ -83,9 +89,9 @@ def save(changes):
         if key == "language":
             if value not in LANGUAGES:
                 return {"error": tr("Unbekannte Sprache.")}
-        elif key in ("showGames", "useEpicVault", "keepAssets", "closeToTray", "verifyAfter"):
+        elif key in ("showGames", "useEpicVault", "keepAssets", "closeToTray", "verifyAfter", "menuExpanded"):
             value = bool(value)
-        elif key in ("installDir", "vaultDir"):
+        elif key in ("installDir", "vaultDir", "engineDir"):
             if value is None:  # zuruecksetzen auf Standard
                 value = DEFAULTS[key]
             elif not local_dir(value):
@@ -100,6 +106,13 @@ def save(changes):
             if int(value) not in SPEED_CHOICES:
                 return {"error": tr("Ungültiges Tempolimit.")}
             value = int(value)
+        elif key == "theme":
+            if value not in THEMES:
+                return {"error": tr("Unbekanntes Design.")}
+        elif key == "gameRunner":
+            from . import proton
+            if value is not None and proton.get(value) is None:  # nur, was der Launcher selbst gefunden hat
+                return {"error": tr("Diese Proton- oder Wine-Version wurde nicht gefunden.")}
         else:
             continue  # unbekannte Schluessel ignorieren
         data[key] = value

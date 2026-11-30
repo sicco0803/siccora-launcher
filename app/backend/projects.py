@@ -19,9 +19,13 @@ import re
 import subprocess
 import threading
 import time
-import winreg
+try:
+    import winreg  # nur Windows
+except ImportError:
+    winreg = None
 from concurrent.futures import ThreadPoolExecutor
 
+from . import plat
 from .epic import DATA_DIR, _load, _save
 
 STATE_FILE = "projects.json"  # {"added": [...], "folders": [...], "hidden": [...], "aliases": {...}}
@@ -58,7 +62,22 @@ def _read_lines(path):
         return []
 
 
+def _linux_config():
+    """Hier legt die Unreal Engine unter Linux ihre Benutzerdaten ab (~/.config/Epic/UnrealEngine)."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "Epic", "UnrealEngine")
+
+
 def _documents():
+    if winreg is None:  # Linux: Dokumente-Ordner aus ~/.config/user-dirs.dirs (XDG), sonst ~/Documents
+        home = os.path.expanduser("~")
+        for line in _read_lines(os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"),
+                                             "user-dirs.dirs")):
+            if line.startswith("XDG_DOCUMENTS_DIR="):
+                value = line.split("=", 1)[1].strip().strip('"').replace("$HOME", home)
+                if os.path.isabs(value):
+                    return value
+        return os.path.join(home, "Documents")
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
                             r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
@@ -72,6 +91,8 @@ def _sources():
     recent, folders = {}, [os.path.join(_documents(), "Unreal Projects")]
     inis = glob.glob(os.path.join(LOCAL, "UnrealEngine", "*", "Saved", "Config", "Windows*", "EditorSettings.ini"))
     inis += glob.glob(os.path.join(LOCAL, "EpicGamesLauncher", "Saved", "Config", "Windows*", "GameUserSettings.ini"))
+    if winreg is None:  # Linux-Editor: zuletzt geoeffnete Projekte liegen in ~/.config/Epic/UnrealEngine
+        inis += glob.glob(os.path.join(_linux_config(), "*", "Saved", "Config", "Linux*", "EditorSettings.ini"))
     for ini in inis:
         for line in _read_lines(ini):
             m = _RECENT.match(line.strip())
@@ -113,6 +134,18 @@ def _uprojects_in(folder):
 def _engine_builds():
     """Selbst gebaute/registrierte Engines (DevKits): {GUID: Pfad}, Launcher-Engines: {"5.5": Pfad}"""
     builds, versions = {}, {}
+    if winreg is None:  # Linux: registrierte Engines in ~/.config/Epic/UnrealEngine/Install.ini, [Installations]
+        section = None
+        for line in _read_lines(os.path.join(_linux_config(), "Install.ini")):
+            line = line.strip()
+            if line.startswith("["):
+                section = line.strip("[]").lower()
+            elif section == "installations" and "=" in line:
+                name, value = line.split("=", 1)
+                builds[name.strip().strip("{}").upper()] = value.strip()
+        from . import linux_engines  # "5.5" -> selbst hinzugefuegte / eingerichtete Linux-Engines
+        versions = linux_engines.versions_from(builds)
+        return builds, versions
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Epic Games\Unreal Engine\Builds") as k:
             for i in range(winreg.QueryInfoKey(k)[1]):
@@ -137,9 +170,12 @@ def _engine_builds():
 def _editor(engine_dir, project_name=None):
     """Editor-Programm der Engine. DevKits bringen oft einen eigenen Editor mit
     (z. B. ShooterGameEditor.exe statt UnrealEditor.exe)."""
-    names = ["UnrealEditor.exe", "UE4Editor.exe"] + ([f"{project_name}Editor.exe"] if project_name else [])
+    if not plat.WINDOWS:  # Linux-Engine: Engine/Binaries/Linux/UnrealEditor (ohne Endung)
+        names, sub = ["UnrealEditor"] + ([f"{project_name}Editor"] if project_name else []), "Linux"
+    else:
+        names, sub = ["UnrealEditor.exe", "UE4Editor.exe"] + ([f"{project_name}Editor.exe"] if project_name else []), "Win64"
     for n in names:
-        exe = os.path.join(engine_dir or "", "Engine", "Binaries", "Win64", n)
+        exe = os.path.join(engine_dir or "", "Engine", "Binaries", sub, n)
         if os.path.isfile(exe):
             return exe
     return None
@@ -360,10 +396,9 @@ def open_project(uproject):
         return False
     exe = _editor(proj["enginePath"], proj["name"])
     if exe:
-        subprocess.Popen([exe, proj["uproject"]], close_fds=True,
-                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        subprocess.Popen([exe, proj["uproject"]], close_fds=True, **plat.detached_kwargs())
     else:
-        os.startfile(proj["uproject"])  # Windows fragt ueber den Unreal Version Selector
+        plat.open_with_default_app(proj["uproject"])  # Windows fragt ueber den Unreal Version Selector
     return proj
 
 
@@ -452,21 +487,7 @@ def delete_info(uproject, protected):
 
 
 def _recycle(path):
-    """Ordner in den Papierkorb verschieben (Windows-Shell). Passt er nicht hinein,
-    fragt Windows selbst nach, ob endgueltig geloescht werden soll."""
-    import ctypes
-    from ctypes import wintypes
-
-    class SHFILEOPSTRUCTW(ctypes.Structure):
-        _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
-                    ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_uint16), ("fAnyOperationsAborted", wintypes.BOOL),
-                    ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
-
-    FO_DELETE, FOF_SILENT, FOF_NOCONFIRMATION, FOF_ALLOWUNDO, FOF_WANTNUKEWARNING = 3, 0x4, 0x10, 0x40, 0x4000
-    op = SHFILEOPSTRUCTW(wFunc=FO_DELETE, pFrom=os.path.abspath(path) + "\0\0",
-                         fFlags=FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_WANTNUKEWARNING)
-    rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
-    return rc == 0 and not op.fAnyOperationsAborted
+    return plat.recycle(path)
 
 
 def delete(uproject, protected):

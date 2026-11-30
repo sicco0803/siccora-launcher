@@ -14,9 +14,24 @@ a = Analysis(
     datas=[(os.path.join(APP, "ui"), "ui")],
     # Legendary und unsere Hintergrund-Module werden teils erst zur Laufzeit geladen
     hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main"],
-    excludes=["tkinter", "PIL", "PyInstaller"],
+    excludes=["tkinter", "PIL", "PyInstaller", "setuptools", "pkg_resources"],
     noarchive=False,
 )
+
+# Verschluesselung (pycryptodomex): Legendary braucht nur AES-GCM (verschluesselte Chunks/Manifeste).
+# Von 42 Bibliotheken bleiben die, die dafuer geladen werden (gemessen, Selbsttest prueft AES-GCM).
+CRYPTO_KEEP = {"_raw_aes", "_raw_aesni", "_raw_ctr", "_raw_ecb", "_BLAKE2s", "_ghash_clmul", "_ghash_portable",
+               "_cpuid_c", "_strxor"}
+
+
+def keep_binary(dest):
+    parts = dest.replace("\\", "/").split("/")
+    if parts[0] == "Cryptodome":
+        return os.path.splitext(parts[-1])[0].split(".")[0] in CRYPTO_KEEP
+    return True
+
+
+a.binaries = [b for b in a.binaries if keep_binary(b[0])]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

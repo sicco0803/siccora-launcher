@@ -8,7 +8,14 @@ const PAGE = 120; // so viele Karten auf einmal zeichnen, Rest beim Scrollen
 // liefert auf Wunsch eine passende Groesse - 2x Kartenbreite reicht fuer scharfe Anzeige.
 function thumb(url, width = 336) {
   if (!url) return '';
-  return url.includes('cdn1.epicgames.com') && !url.includes('?') ? `${url}?h=${Math.round(width * 4 / 3)}&w=${width}&resize=1&quality=medium` : url;
+  try {
+    const u = new URL(url);  // Servername exakt pruefen, nicht nur "kommt irgendwo in der Adresse vor"
+    if (u.protocol === 'https:' && u.hostname === 'cdn1.epicgames.com' && !u.search) {
+      u.search = `?h=${Math.round(width * 4 / 3)}&w=${width}&resize=1&quality=medium`;
+      return u.toString();
+    }
+  } catch { /* keine gueltige Adresse - unveraendert lassen */ }
+  return url;
 }
 
 const state = { openLogs: new Set(), logs: {}, openRepair: new Set(), repair: {}, fabTab: 'library', local: null, view: 'home', library: null, fab: null, projects: null, thumbs: {}, fabProject: null, shown: 0, list: [] };
@@ -20,6 +27,8 @@ const FAB_ACTION = { ASSET_PACK: 'Zum Projekt', CODE_PLUGIN: 'In Engine', COMPLE
 const STATUS = { queued: 'Wartet', running: 'Läuft', paused: 'Pausiert', done: 'Fertig', failed: 'Fehler', cancelled: 'Abgebrochen' };
 const OPEN = ['queued', 'running', 'paused'];
 let jobs = [];
+// Designs der Oberflaeche (siehe themes.css) - der erste ist der Standard
+const THEMES = [['siccora', 'Siccora (Standard)'], ['modern', 'Modern'], ['cinematic', 'Cinematic'], ['light', 'Hell'], ['sand', 'Sand']];
 
 function toast(msg) {
   if (!msg) return;  // z. B. vom Nutzer abgebrochen - nichts zu melden
@@ -71,7 +80,9 @@ function askConfirm(message, { ok = 'OK', cancel = 'Abbrechen', danger = false, 
 window.askClose = async () => {
   if (!$('#askdlg').hidden) return;
   if (state.view === 'store' || state.view === 'account') await show('downloads'); // der Store liegt sonst ueber dem Dialog
-  const sure = await askConfirm(`${t('Downloads laufen noch')}\n\n${t('Beim Schließen wird der Download pausiert. Nach dem nächsten Start kannst du ihn unter „Downloads“ an derselben Stelle fortsetzen.')}`,
+  // Engine-Download von Epics Linux-Seite laesst sich nicht pausieren - er wird abgebrochen
+  const engine = jobs.some((j) => j.linux && j.status === 'running' && j.action !== 'uninstall');
+  const sure = await askConfirm(`${t('Downloads laufen noch')}\n\n${t(engine ? 'Beim Schließen wird der Engine-Download abgebrochen und der bisher geladene Teil gelöscht.' : 'Beim Schließen wird der Download pausiert. Nach dem nächsten Start kannst du ihn unter „Downloads“ an derselben Stelle fortsetzen.')}`,
     { ok: 'Trotzdem schließen', cancel: 'Zurück' });
   if (sure) call('close_app');
 };
@@ -690,6 +701,16 @@ function launchTile(r) {
         <button class="btn small" data-start="${esc(r.appName)}" data-title="${esc(r.title)}">${esc(t('Starten'))}</button></div></div></article>`;
 }
 
+// Design "Cinematic": das zuletzt Gestartete gross oben auf der Startseite
+function heroTile(r) {
+  const art = r.image ? `<img src="${esc(thumb(r.image, 1600))}" decoding="async" alt="">` : '';
+  return `<section class="hero ${r.image ? '' : 'no-art'}" data-app="${esc(r.appName)}">${art}
+    <div class="hero-body"><span class="hero-kicker">${esc(t('Weitermachen'))}</span>
+      <h2 class="hero-title">${esc(r.title)}</h2>
+      <div class="hero-row"><button class="btn" data-start="${esc(r.appName)}" data-title="${esc(r.title)}">${esc(t('Starten'))}</button>
+        <span class="hero-sub">${esc(t('Zuletzt gestartet'))} · ${esc(ago(r.time))}</span></div></div></section>`;
+}
+
 function projectTile(p) {
   const url = state.thumbs[p.uproject];
   const when = p.lastOpened ? ago(p.lastOpened) : t('angelegt {ago}', { ago: ago(p.created) });
@@ -793,21 +814,23 @@ function jobRow(j) {
   const live = j.status === 'running' && j.progress > 0 && j.phase !== 'verify' ? ` · ${j.speed.toFixed(1)} MB/s · ${t('noch {eta}', { eta: j.eta })}` : '';
   const pausable = j.action !== 'uninstall';
   let btn = '';
-  if (j.status === 'running' && pausable) btn = `<button class="btn ghost small" data-pause="${j.id}">${esc(t('Pause'))}</button>`;
+  // j.linux: Engine-Download von Epics Linux-Seite (laeuft im Store-Bereich - ohne Pause/Wiederholen)
+  if (j.status === 'running' && pausable && !j.linux) btn = `<button class="btn ghost small" data-pause="${j.id}">${esc(t('Pause'))}</button>`;
   if (j.status === 'paused') btn = `<button class="btn small" data-resume="${j.id}">${esc(t('Fortsetzen'))}</button>`;
-  if (j.status === 'failed') btn = `<button class="btn ghost small" data-resume="${j.id}">${esc(t('Erneut versuchen'))}</button>`;
+  if (j.status === 'failed' && !j.linux) btn = `<button class="btn ghost small" data-resume="${j.id}">${esc(t('Erneut versuchen'))}</button>`;
   if (OPEN.includes(j.status) && (j.status !== 'running' || pausable)) {
     btn += `<button class="btn danger small" data-cancel="${j.id}" data-action="${esc(j.action)}">${esc(t('Abbrechen'))}</button>`;
   }
   const bar = (j.status === 'running' || j.status === 'paused') && pausable;
   const logOpen = state.openLogs.has(j.id);
-  btn = `<button class="btn ghost small ${logOpen ? 'active' : ''}" data-log-toggle="${j.id}" title="${esc(t('Was der Launcher gerade tut'))}">${esc(t('Aktivität'))}</button>` + btn;
+  if (!j.linux) btn = `<button class="btn ghost small ${logOpen ? 'active' : ''}" data-log-toggle="${j.id}" title="${esc(t('Was der Launcher gerade tut'))}">${esc(t('Aktivität'))}</button>` + btn;
   return `<div class="job ${j.status}">
     <div><span class="name">${esc(j.title)}</span><span class="kind">${esc(j.label)} · ${esc(t(STATUS[j.status]))}</span></div>
     <div class="actions">${btn}</div>
     ${bar ? `<div class="track"><div class="fill" style="width:${j.progress}%"></div></div>` : ''}
     <div class="msg">${esc(j.message)}${bar ? esc(` ${Math.floor(j.progress)} %${j.phase === 'verify' ? '' : size}${j.status === 'running' ? live : ''}`) : ''}</div>
-    ${j.status === 'running' ? `<div class="activity">${esc(activity(j))}</div>` : ''}
+    ${j.status === 'running' && !j.linux ? `<div class="activity">${esc(activity(j))}</div>` : ''}
+    ${j.linux && j.dest && j.status === 'running' ? `<div class="activity">${esc(t('Ziel: {path}', { path: j.dest }))}</div>` : ''}
     ${j.status === 'done' ? repairInfo(j) + doneInfo(j) : ''}
     ${logOpen ? `<pre class="joblog">${esc((state.logs[j.id] || []).join('\n') || t('Noch keine Ausgabe.'))}</pre>` : ''}
   </div>`;
@@ -1146,7 +1169,7 @@ function renderFab() {
 function fabSyncGo() {
   const { plan, override } = fabDlg;
   $('#fab-go').hidden = !plan || !plan.files;
-  $('#fab-go').disabled = !plan || (plan.compat?.state !== 'ok' && !override);
+  $('#fab-go').disabled = !plan || plan.linux === 'none' || (plan.compat?.state !== 'ok' && !override);
 }
 
 function compatWarning(c) {
@@ -1171,7 +1194,11 @@ function compatHtml(c) {
 
 function planHtml(p) {
   if (p.error) return `<p class="note bad">${esc(p.error)}</p>`;
-  return compatHtml(p.compat) + planFacts(p);
+  const linux = {
+    none: `<p class="note bad">${esc(t('Dieses Asset enthält nur Windows-Dateien und lässt sich unter Linux nicht verwenden.'))}</p>`,
+    compile: `<p class="note">${esc(t('Keine fertige Linux-Version dabei: Der Unreal Editor kompiliert den Code beim ersten Öffnen. Das kann einige Minuten dauern.'))}</p>`,
+  }[p.linux] || '';
+  return linux + compatHtml(p.compat) + planFacts(p);
 }
 
 function planFacts(p) {
@@ -1595,24 +1622,50 @@ async function render() {
   const none = `<p class="empty">${esc(t('Nichts gefunden.'))}</p>`;
 
   if (v === 'settings') {
-    const s = await call('settings');
+    // sofort aus dem gemerkten Stand zeigen - beim ersten Besuch der Startseite ist der Python-Teil kurz
+    // ausgelastet und die Abfrage wuerde spuerbar warten. Den aktuellen Stand im Hintergrund nachholen.
+    const s = state.settings || await call('settings');
+    if (state.settings) {
+      call('settings').then((fresh) => {
+        const changed = JSON.stringify(fresh) !== JSON.stringify(state.settings);
+        state.settings = fresh;
+        if (changed && state.view === 'settings') render();
+      }).catch(() => { /* gemerkter Stand bleibt */ });
+    } else state.settings = s;
     $('#meta').textContent = t('Änderungen werden sofort gespeichert.');
     const setting = (label, help, control, note = '') => `<div class="setting">
         <div class="label">${esc(t(label))}</div><div class="control">${control}</div>
         <div class="help">${esc(t(help))}</div>${note ? `<div class="setting-note">${note}</div>` : ''}</div>`;
+    const linux = state.platform === 'linux';
     $('#content').innerHTML = `<div class="settings">
       <div>
         <h2 class="section">${esc(t('Allgemein'))}</h2>
-        ${setting('Sprache', 'Sprache der Oberfläche. Beim ersten Start wird die Windows-Sprache übernommen.',
+        ${setting('Sprache', linux ? 'Sprache der Oberfläche. Beim ersten Start wird die Systemsprache übernommen.' : 'Sprache der Oberfläche. Beim ersten Start wird die Windows-Sprache übernommen.',
           `<select data-setting="language">${Object.entries(LANGUAGES).map(([k, n]) =>
             `<option value="${k}" ${k === LANG ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`)}
-        ${setting('Mit Windows starten', 'Startet den Launcher bei der Windows-Anmeldung – normal im Fenster oder still im Infobereich neben der Uhr.',
+        ${setting('Design', 'Aussehen des Launchers: Siccora ist das Standard-Design, dazu gibt es dunkle und helle Alternativen.',
+          `<select data-setting="theme">${THEMES.map(([k, n]) =>
+            `<option value="${k}" ${k === (s.theme || 'siccora') ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select>`)}
+        ${s.theme === 'cinematic' ? setting('Menü immer ausgeklappt', 'Zeigt im Design Cinematic immer Symbole und Beschriftung – sonst klappt das Menü erst beim Darüberfahren auf.',
+          `<label class="switch"><input type="checkbox" data-setting="menuExpanded" ${s.menuExpanded ? 'checked' : ''}><span></span></label>`) : ''}
+        ${linux ? setting('Mit dem System starten', 'Startet den Launcher bei der Anmeldung am Desktop.',
+          `<select data-setting="autostart">${[['off', 'Aus'], ['normal', 'Normal']].map(([k, n]) =>
+            `<option value="${k}" ${k === s.autostart ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select>`)
+        : setting('Mit Windows starten', 'Startet den Launcher bei der Windows-Anmeldung – normal im Fenster oder still im Infobereich neben der Uhr.',
           `<select data-setting="autostart">${[['off', 'Aus'], ['normal', 'Normal'], ['tray', 'Im Infobereich']].map(([k, n]) =>
             `<option value="${k}" ${k === s.autostart ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select>`)}
-        ${setting('Beim Schließen im Infobereich weiterlaufen', 'Das X schließt nur das Fenster, der Launcher läuft neben der Uhr weiter – z. B. für Downloads. Ganz beenden über das Symbol dort.',
+        ${linux ? '' : setting('Beim Schließen im Infobereich weiterlaufen', 'Das X schließt nur das Fenster, der Launcher läuft neben der Uhr weiter – z. B. für Downloads. Ganz beenden über das Symbol dort.',
           `<label class="switch"><input type="checkbox" data-setting="closeToTray" ${s.closeToTray ? 'checked' : ''}><span></span></label>`)}
         ${setting('Bereich „Spiele“ anzeigen', 'Der Launcher ist aufs Arbeiten mit Unreal ausgerichtet. Ausgeblendet verschwindet „Spiele“ aus dem Menü.',
           `<label class="switch"><input type="checkbox" data-setting="showGames" ${s.showGames ? 'checked' : ''}><span></span></label>`)}
+        ${linux ? setting('Spiele starten mit (experimentell)', 'Epic liefert Spiele nur für Windows. Unter Linux laufen sie über Proton oder Wine – nicht jedes Spiel läuft. Steams Proton, Proton-GE und Wine werden automatisch gefunden.',
+          `<select data-setting="gameRunner"><option value="">${esc(t('Keins gewählt'))}</option>${(s.gameRunners || []).map((r) =>
+            `<option value="${esc(r.id)}" ${r.id === s.gameRunner ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`,
+          (s.gameRunners || []).length
+            // Anti-Cheat-Laufzeiten von Steam: keine eigene Auswahl, Proton nutzt sie beim Start - hier sieht man, ob sie gefunden wurden
+            ? esc((s.antiCheat || []).length ? t('Anti-Cheat-Laufzeiten von Steam gefunden: {list} – werden beim Spielstart genutzt.', { list: s.antiCheat.join(', ') })
+              : t('Keine Anti-Cheat-Laufzeiten von Steam gefunden. Für Spiele mit EasyAntiCheat oder BattlEye in Steam unter Bibliothek → Tools installieren.'))
+            : esc(t('Kein Proton und kein Wine gefunden. Installiere Steam (enthält Proton) oder Proton-GE und öffne die Einstellungen dann erneut.'))) : ''}
       </div>
       <div>
         <h2 class="section">${esc(t('Downloads'))}</h2>
@@ -1625,10 +1678,10 @@ async function render() {
            <button class="btn ghost small" data-reset-setting="vaultDir">${esc(t('Standard'))}</button>`)}
         ${setting('Assets behalten', 'Geladene Fab-Assets bleiben im Zwischenordner liegen – für weitere Projekte ist dann kein neuer Download nötig. Braucht entsprechend Speicherplatz.',
           `<label class="switch"><input type="checkbox" data-setting="keepAssets" ${s.keepAssets ? 'checked' : ''}><span></span></label>`)}
-        ${setting('Epics Vault-Cache mitnutzen', 'Liegt ein Asset schon vollständig und aktuell in Epics Vault-Cache, wird es von dort kopiert statt neu geladen. Gelöscht wird dort nur, was du selbst unter „Lokal gespeichert“ entfernst.',
+        ${linux ? '' : setting('Epics Vault-Cache mitnutzen', 'Liegt ein Asset schon vollständig und aktuell in Epics Vault-Cache, wird es von dort kopiert statt neu geladen. Gelöscht wird dort nur, was du selbst unter „Lokal gespeichert“ entfernst.',
           `<label class="switch"><input type="checkbox" data-setting="useEpicVault" ${s.useEpicVault ? 'checked' : ''}><span></span></label>`)}
-        <p class="help vault-dirs">${esc(t('Gefundene Vault-Ordner des Epic Launchers:'))} ${s.epicVaultDirs.length
-          ? s.epicVaultDirs.map((d) => `<code>${esc(d)}</code>`).join(' ') : esc(t('keine'))}</p>
+        ${linux ? '' : `<p class="help vault-dirs">${esc(t('Gefundene Vault-Ordner des Epic Launchers:'))} ${s.epicVaultDirs.length
+          ? s.epicVaultDirs.map((d) => `<code>${esc(d)}</code>`).join(' ') : esc(t('keine'))}</p>`}
         ${setting('Nachkontrolle nach Installation und Update', 'Wie beim Epic Launcher: Nach einem Update werden die geänderten Dateien, nach einer Installation alle Dateien mit Epics Prüfsummen verglichen. Fehlerhaftes wird automatisch neu geladen. Bei großen DevKits dauert eine Neuinstallation dadurch länger.',
           `<label class="switch"><input type="checkbox" data-setting="verifyAfter" ${s.verifyAfter ? 'checked' : ''}><span></span></label>`)}
         ${setting('Download-Tempo', 'Begrenzt das Tempo aller Downloads, damit genug Leitung für anderes bleibt. Gilt sofort, auch für laufende Downloads.',
@@ -1704,7 +1757,8 @@ async function render() {
     const head = (title, extra = '') => `<div class="home-head"><h2>${esc(t(title))}</h2>${extra}</div>`;
     const tiles = (items, card, empty) => (items.length
       ? `<div class="tiles">${items.map(card).join('')}</div>` : `<p class="home-empty">${esc(t(empty))}</p>`);
-    $('#content').innerHTML = `<div class="home"><div class="home-main">
+    const hero = document.documentElement.dataset.theme === 'cinematic' && h.recent.length ? heroTile(h.recent[0]) : '';
+    $('#content').innerHTML = `<div class="home"><div class="home-main">${hero}
       <section>${head('Gratis auf Fab', `<button class="link" data-url="https://www.fab.com/limited-time-free">${esc(t('Alle auf Fab ansehen'))}</button>`)}
         <div id="home-free">${state.free ? freeTiles(state.free) : `<p class="home-empty">${esc(t('Lade …'))}</p>`}</div></section>
       <section>${head('Zuletzt gestartet')}${tiles(h.recent, launchTile, 'Noch nichts gestartet.')}</section>
@@ -1777,6 +1831,7 @@ async function render() {
   }
 
   // Unreal-Bereich: nur Installiertes (und was gerade installiert wird)
+  if (state.platform === 'linux') return renderLinuxEngines();
   const shown = (kind) => data.items.filter((i) => i.kind === kind && (i.installed || busy(i.appName)));
   const engines = shown('engine').sort((a, b) => b.title.localeCompare(a.title, undefined, { numeric: true }));
   const tools = shown('tool').sort((a, b) => a.title.localeCompare(b.title));
@@ -1788,6 +1843,70 @@ async function render() {
     { e: engines.filter((x) => x.installed).length, t: tools.filter((x) => x.installed).length, ago: ago(data.updated) });
   $('#content').innerHTML = block('Engine-Versionen', 'engine', 'Neue Engine installieren', engines, 'Noch keine Engine installiert.') +
     block('DevKits & Tools', 'tool', 'Neues DevKit installieren', tools, 'Noch kein DevKit installiert.');
+}
+
+// --- Unreal Engine unter Linux (ZIP von Epics Seite einrichten, erkennen, starten) ---
+// Meldungen aus dem Store-Bereich, wenn Epics Linux-Seite einen Download startet
+window.onLinuxEngineDownload = (code) => {
+  const text = {
+    started: 'Download gestartet – den Fortschritt siehst du unter „Downloads“.',
+    notengine: 'Hier lädt der Launcher nur die Unreal Engine für Linux (Linux_Unreal_Engine_….zip).',
+    busy: 'Es wird schon eine Engine geladen oder eingerichtet.',
+    exists: 'Diese Version liegt schon im Zielordner.',
+    space: 'Zu wenig Speicherplatz im Zielordner für Download und Entpacken.',
+    notwritable: 'In den Engine-Ordner darf der Launcher nicht schreiben – bitte auf der Unreal-Seite einen anderen wählen.',
+  }[code];
+  if (text) toast(t(text));
+  // zu den Downloads wechseln: dort laeuft der Fortschritt, und der Store-Bereich ist aus dem Weg
+  if (code === 'started') pollDownloads.once().then(() => show('downloads'));
+};
+
+async function renderLinuxEngines() {
+  const data = await call('linux_engines_list');
+  if (state.view !== 'unreal') return;
+  state.list = [];
+  const engines = data.engines || [];
+  $('#meta').textContent = t('{n} Engines eingerichtet', { n: engines.length });
+  const imp = data.import || {};
+  const busyJob = ['running', 'downloading', 'removing', 'moving'].includes(imp.state);
+  // Fortschritt steht unter „Downloads“ - hier nur ein Hinweis mit Sprung dorthin
+  const job = busyJob ? `<p class="note">${esc(t({ downloading: 'Eine Engine wird gerade heruntergeladen.', running: 'Eine Engine wird gerade eingerichtet.', removing: 'Eine Engine wird gerade entfernt.', moving: 'Eine Engine wird gerade verschoben.' }[imp.state]))}
+      <button class="link-btn" data-goto="downloads">${esc(t('Zu den Downloads'))}</button></p>` : '';
+  const newer = data.latest && !engines.some((e) => e.short === data.latest)
+    ? `<p class="note">${esc(t('Bei Epic gibt es Unreal Engine {v}. Mit „Engine von Epic installieren“ lädst und richtest du sie direkt hier ein.', { v: data.latest }))}</p>` : '';
+  // Deinstallieren wie unter Windows: X oben rechts im Bild (ausgeblendet, solange ein Engine-Auftrag laeuft)
+  const remove = (e) => busyJob ? '' : `<button class="tile-x" data-linux-uninstall="${esc(e.path)}" data-title="${esc(e.title)}"
+    title="${esc(t('Entfernen'))}" aria-label="${esc(t('{title} entfernen', { title: e.title }))}">✕</button>`;
+  const tile = (e) => `<article class="tile"><div class="img"><span class="engine-art"><small>Unreal Engine</small>${esc(e.short)}</span>${remove(e)}</div>
+    <div class="tile-body"><div class="tile-name"><div class="tile-title">${esc(e.title)}</div></div>
+      <div class="tile-sub" title="${esc(e.path)}">${esc(e.version)} · ${esc(e.path)}</div>
+      <div class="actions"><button class="btn small" data-linux-start="${esc(e.path)}">${esc(t('Starten'))}</button>
+        <span class="more"><button class="btn ghost small more-btn" data-more="1" aria-haspopup="menu" aria-expanded="false" title="${esc(t('Weitere Aktionen'))}">⋯</button>
+        <span class="more-menu" role="menu" hidden>
+          <button class="more-item" data-folder="${esc(e.path)}">${esc(t('Ordner öffnen'))}</button>
+          <button class="more-item" data-linux-move="${esc(e.path)}" ${busyJob ? 'disabled' : ''}>${esc(t('Verschieben'))}</button>
+          <button class="more-item" data-linux-desktop="${esc(e.path)}" data-on="${e.desktop ? '' : '1'}">${esc(t(e.desktop ? 'Startmenü-Eintrag entfernen' : 'Startmenü-Eintrag anlegen'))}</button>
+          <button class="more-item" data-linux-forget="${esc(e.path)}">${esc(t('Aus der Liste nehmen'))}</button>
+        </span></span></div></div></article>`;
+  $('#content').innerHTML = `<section class="items-block">
+    <div class="home-head"><h2>${esc(t('Engine-Versionen'))}</h2><div class="home-actions">
+      <button class="btn ghost small" data-linux-add="1">${esc(t('Ordner hinzufügen'))}</button>
+      <button class="btn ghost small" data-linux-import="1" ${busyJob ? 'disabled' : ''}>${esc(t('Aus ZIP einrichten'))}</button>
+      <button class="btn small" data-linux-epic="1" data-target-set="${data.targetSet ? '1' : ''}" ${busyJob ? 'disabled' : ''}>${esc(t('Engine von Epic installieren'))}</button></div></div>
+    <div class="settings-line">${esc(t('Neue Engines landen in'))}
+      <code title="${esc(data.target || '')}">${esc(data.target || '')}</code>
+      <button class="btn ghost small" data-linux-dir="1" ${busyJob ? 'disabled' : ''}>${esc(t('Ändern'))}</button></div>
+    ${job}${newer}
+    ${engines.length ? `<div class="items">${engines.map(tile).join('')}</div>` : `<p class="home-empty">${esc(t('Noch keine Engine eingerichtet. Mit „Engine von Epic installieren“ öffnet sich Epics Linux-Seite hier im Launcher: Version wählen, auf Download klicken – den Rest erledigt der Launcher.'))}</p>`}
+    <p class="status-note">${esc(t('Die Unreal Engine für Linux kommt von Epics Webseite – der Launcher lädt sie dort und richtet sie für dich ein. DevKits gibt es nur für Windows.'))}</p></section>`;
+}
+
+// Engine-Ordner waehlen (Linux) - true, wenn einer gesetzt wurde
+async function chooseLinuxEngineDir() {
+  const r = await call('linux_engine_choose_dir');
+  if (r.cancelled) return false;
+  toast(t('Neue Engines landen jetzt in {path}', { path: r.target }));
+  return true;
 }
 
 // --- Store rechts im Hauptfenster (eigenes Browser-Element ueber #store-frame) ---
@@ -2214,6 +2333,7 @@ async function show(view, refresh = false) {
 // --- Einstellungen speichern ---------------------------------------------
 async function saveSetting(changes) {
   const s = await call('save_settings', changes);
+  state.settings = null; // beim Neuzeichnen frisch holen (save_settings liefert nicht alle Felder)
   if ('language' in changes) {
     LANG = s.language;
     applyStatic();
@@ -2221,6 +2341,8 @@ async function saveSetting(changes) {
     await refreshAccount();
   }
   if ('showGames' in changes) applyGamesVisibility(s.showGames);
+  if ('theme' in changes) document.documentElement.dataset.theme = s.theme;
+  if ('menuExpanded' in changes) document.documentElement.dataset.menu = s.menuExpanded ? 'open' : '';
   if ('useEpicVault' in changes) state.fab = null; // Fab-Liste mit/ohne Epic-Cache neu laden
   toast(t('Gespeichert.'));
   if (state.view === 'settings') show('settings');
@@ -2231,7 +2353,8 @@ $('#content').addEventListener('change', async (e) => {
   const el = e.target.closest('[data-setting]');
   if (!el) return;
   const value = el.type === 'checkbox' ? el.checked : el.value;
-  try { await saveSetting({ [el.dataset.setting]: ['maxWorkers', 'speedLimit'].includes(el.dataset.setting) ? Number(value) : value }); }
+  const key = el.dataset.setting;
+  try { await saveSetting({ [key]: ['maxWorkers', 'speedLimit'].includes(key) ? Number(value) : (key === 'gameRunner' && !value ? null : value) }); }
   catch (err) { toast(err.message); show('settings'); }
 });
 
@@ -2267,6 +2390,40 @@ $('#content').addEventListener('click', async (e) => {
     }
     else if (b.dataset.storeGo) await call('store_go', b.dataset.storeGo, state.view);
     else if (b.dataset.storeWindow) await call('open_store', state.storeTab);
+    else if (b.dataset.linuxEpic) {
+      // beim ersten Mal fragen, wohin Engines sollen
+      if (!b.dataset.targetSet) {
+        toast(t('Wähle zuerst den Ordner, in den Engines installiert werden sollen.'));
+        if (!(await chooseLinuxEngineDir())) return;
+      }
+      const page = await call('linux_engine_page');  // mit der Anmeldung des Launchers
+      openInStore('epic', page.url);
+      toast(t('Wähle die Version und klicke auf Download – der Launcher übernimmt den Rest.'));
+    }
+    else if (b.dataset.linuxDir) { if (await chooseLinuxEngineDir()) renderLinuxEngines(); }
+    else if (b.dataset.linuxMove) {
+      toast(t('Wähle den Ordner, in den die Engine verschoben werden soll.'));
+      const r = await call('linux_engine_move', b.dataset.linuxMove);
+      if (r.cancelled) return;
+      await pollDownloads.once();
+      show('downloads');
+    }
+    else if (b.dataset.linuxUninstall) {
+      if (!(await askConfirm(t('{title} deinstallieren?\n\nDer Engine-Ordner wird von der Festplatte gelöscht:\n{path}\n\nDas lässt sich nicht rückgängig machen.', { title: b.dataset.title, path: b.dataset.linuxUninstall }), { ok: 'Deinstallieren', danger: true }))) return;
+      await call('linux_engine_uninstall', b.dataset.linuxUninstall);
+      await pollDownloads.once();
+      show('downloads');
+    }
+    else if (b.dataset.goto) show(b.dataset.goto);
+    else if (b.dataset.linuxAdd) { await call('linux_engine_add'); renderLinuxEngines(); }
+    else if (b.dataset.linuxImport) { const r = await call('linux_engine_import'); if (!r.cancelled) renderLinuxEngines(); }
+    else if (b.dataset.linuxImportCancel) { await call('linux_engine_import_cancel'); renderLinuxEngines(); }
+    else if (b.dataset.linuxStart) { toast(t('Unreal Editor wird gestartet …')); await call('linux_engine_start', b.dataset.linuxStart); }
+    else if (b.dataset.linuxDesktop) { await call('linux_engine_desktop', b.dataset.linuxDesktop, !!b.dataset.on); renderLinuxEngines(); }
+    else if (b.dataset.linuxForget) {
+      if (!(await askConfirm(t('Engine aus der Liste nehmen? Die Dateien bleiben auf der Festplatte.'), { ok: 'Aus der Liste nehmen' }))) return;
+      await call('linux_engine_forget', b.dataset.linuxForget); renderLinuxEngines();
+    }
     else if (b.dataset.start) {
       toast(t('{title} wird gestartet …', { title: b.dataset.title || '' }));
       await call('launch_app', b.dataset.start);
@@ -2293,6 +2450,14 @@ $('#content').addEventListener('click', async (e) => {
     }
     else if (b.dataset.pause) { await call('pause_download', Number(b.dataset.pause)); await pollDownloads.once(); }
     else if (b.dataset.resume) { await call('resume_download', Number(b.dataset.resume)); await pollDownloads.once(); }
+    else if (b.dataset.cancel && ['linuxengine', 'linuxmove'].includes(b.dataset.action)) {
+      const msg = b.dataset.action === 'linuxmove'
+        ? 'Verschieben abbrechen? Die Engine bleibt am alten Ort, die angefangene Kopie wird gelöscht.'
+        : 'Engine-Download abbrechen? Der bisher geladene bzw. entpackte Teil wird gelöscht.';
+      if (!(await askConfirm(t(msg), { ok: 'Ja, abbrechen', cancel: 'Weitermachen', danger: true }))) return;
+      await call('cancel_download', Number(b.dataset.cancel));
+      await pollDownloads.once();
+    }
     else if (b.dataset.cancel) {
       const what = {
         install: 'Die halb fertige Installation wird gelöscht.',
@@ -2400,6 +2565,11 @@ async function autoCheckUpdates(atStart = false) {
 async function boot(backend) {
   api = backend;
   const settings = await call('settings');
+  state.settings = settings;
+  state.platform = settings.platform || 'windows';
+  document.documentElement.dataset.platform = state.platform;
+  document.documentElement.dataset.theme = settings.theme || 'siccora';
+  document.documentElement.dataset.menu = settings.menuExpanded ? 'open' : '';
   await setLanguage(detectLanguage(settings.language));
   $('.nav[data-view="games"]').hidden = !settings.showGames;
   pollDownloads();

@@ -11,6 +11,8 @@ import os
 import re
 import subprocess
 
+from . import plat
+
 # id -> Unterordner des Projekts
 CATEGORIES = {
     "logs": ["Saved/Logs"],
@@ -23,7 +25,9 @@ CATEGORIES = {
 # liegen direkt im DevKit-Ordner, nicht im Projekt (lokale Cooks der ARK-DevKits)
 KIT_CATEGORIES = {"localcook": ["ModTools/Output"]}
 MIN_BYTES = 10 * 1024 * 1024  # Kleinkram wuerde die Liste nur fuellen
-RE_EDITOR = re.compile(r"^\"?(UnrealEditor|UE4Editor|UE5Editor|[A-Za-z0-9_]*GameEditor)(-[A-Za-z0-9_-]+)?\.exe\"?", re.I | re.M)
+RE_EDITOR = re.compile(r"^(UnrealEditor|UE4Editor|UE5Editor|[A-Za-z0-9_]*GameEditor)(-[A-Za-z0-9_-]+)?(\.exe)?$", re.I)
+# Anfang eines Editornamens - fuer auf 15 Zeichen gekuerzte Linux-Namen ("ShooterGameEdit", "UnrealEditor.ex")
+RE_EDITOR_START = re.compile(r"^(UnrealEditor|UE4Editor|UE5Editor|[A-Za-z0-9_]*GameE(d(i(t)?)?)?$)", re.I)
 _found = {}  # letzter Suchlauf: id -> {"root", "folders", "protected", "bytes", "project", "category"}
 # Live-Stand fuer die Oberflaeche (wird waehrend scan/clean aus einem zweiten Aufruf gelesen)
 progress = {"phase": "", "done": 0, "total": 0, "project": "", "category": "", "files": 0, "step": ""}
@@ -59,9 +63,9 @@ def _files(folder):
 
 
 def editor_running():
-    out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace",
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    return bool(RE_EDITOR.search(out))
+    # im Zweifel "offen": dann wird nur nicht aufgeraeumt
+    return any(RE_EDITOR.match(name) or (plat.is_truncated(name) and RE_EDITOR_START.match(name))
+               for name in plat.process_names())
 
 
 def kit_projects(root):
