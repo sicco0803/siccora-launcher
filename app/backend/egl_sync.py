@@ -44,8 +44,10 @@ def egl_running():
     if not plat.WINDOWS:
         return False  # den Epic Games Launcher gibt es unter Linux nicht
     try:
+        # errors="replace": ein deutsches Windows antwortet mit "ausgefuehrt" (ue in der Konsolen-Codepage) -
+        # ohne das bricht das Lesen ab und Update/Pruefen/Entfernen starteten nie
         out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq EpicGamesLauncher.exe", "/NH"], capture_output=True,
-                             text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+                             text=True, errors="replace", timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     except (OSError, subprocess.SubprocessError):
         return True  # im Zweifel annehmen, er laeuft -> nichts schreiben
     return "epicgameslauncher.exe" in out.lower()

@@ -952,9 +952,11 @@ async function openPreview(appName) {
   }
   $('#preview-start').onclick = async () => {
     $('#preview').hidden = true;
-    await call('update', appName);
-    toast(t('Update in der Warteschlange.'));
-    await pollDownloads.once();
+    try {
+      await call('update', appName);
+      toast(t('Update in der Warteschlange.'));
+      await pollDownloads.once();
+    } catch (err) { toast(err.message); }  // sonst sieht ein Fehler aus, als waere nichts passiert
   };
 }
 $('#preview-close').onclick = () => ($('#preview').hidden = true);
