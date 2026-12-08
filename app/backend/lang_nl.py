@@ -128,6 +128,8 @@ TEXTS = {
     "Bitte zuerst das Spiel installieren.": "Installeer eerst de game.",
     "Großes Paket – bereite Download speichersparend vor …": "Groot pakket – geheugenbesparende download wordt voorbereid …",
     "Zu wenig Arbeitsspeicher für dieses Paket. Bitte andere Programme schließen oder weniger optionale Komponenten wählen.": "Te weinig geheugen voor dit pakket. Sluit andere programma’s of kies minder optionele onderdelen.",
+    "Download wurde unterbrochen – setze automatisch fort …": "Download onderbroken – wordt automatisch hervat …",
+    "Der Download wurde mehrmals unerwartet unterbrochen.": "De download is meerdere keren onverwacht onderbroken.",
     "Entfernt – aber {n} Dateien ließen sich nicht löschen (vielleicht von einem anderen Programm geöffnet). Bitte den Ordner von Hand löschen: {path}": "Verwijderd – maar {n} bestanden konden niet worden gewist (misschien geopend door een ander programma). Verwijder de map handmatig: {path}",
     "Spiele laufen unter Linux über Proton oder Wine. Bitte zuerst in den Einstellungen unter „Spiele starten mit“ eine Version wählen.": "Op Linux draaien games via Proton of Wine. Kies eerst een versie in de instellingen bij „Games starten met”.",
     "Diese Proton- oder Wine-Version wurde nicht gefunden.": "Deze Proton- of Wine-versie is niet gevonden.",

@@ -7,16 +7,23 @@ geholt, Engines eingeschlossen. Aufruf wie das normale legendary-Programm:
 
     python lgd_run.py -y install <appName> ...
 """
+try:  # zuerst - noch vor Legendary
+    from . import no_wmi  # noqa: F401
+except ImportError:
+    import no_wmi  # noqa: F401
 import json
+import logging
+import multiprocessing
 import os
 import stat
 import sys
+import threading
 import time
 
 import legendary.core as lcore
 from legendary.downloader.mp import manager as dl_manager
 from legendary.downloader.mp.manager import DLManager
-from legendary.downloader.mp.workers import DLWorker
+from legendary.downloader.mp.workers import DLWorker, FileWorker
 from legendary.models.downloading import FileTask, TaskFlags
 from legendary.models.game import Game, Sidecar
 
@@ -179,6 +186,36 @@ def _limit_bps():
     return _limit["bps"]
 
 
+CRASH_EXIT = 75  # Rueckgabewert "Download-Prozess abgestuerzt" - der Launcher setzt dann von selbst fort
+
+
+def _die_with_parent():
+    """Stirbt der uebergeordnete Prozess, auch diesen beenden - sonst liefe er verwaist weiter und
+    kaeme dem neuen Versuch in die Quere."""
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        threading.Thread(target=lambda: (parent.join(), os._exit(1)), daemon=True).start()
+
+
+def _crash_safe(worker, run):
+    """Arbeiter ausfuehren; bei einem unerwarteten Fehler melden und hart beenden. Ohne das zeigt die
+    fertige exe ein Fehlerfenster und der Prozess gilt bis zum Klick als lebendig."""
+    _die_with_parent()
+    try:
+        run()
+    except Exception as e:  # noqa: BLE001
+        try:
+            logging.getLogger(worker.name).error(f"Worker crashed: {e!r}")
+            time.sleep(1)  # die Meldung geht ueber einen eigenen Thread hinaus
+        finally:
+            os._exit(1)
+
+
+class _SafeFileWorker(FileWorker):
+    def run(self):
+        _crash_safe(self, super().run)
+
+
 class _LimitedWorker(DLWorker):
     """Tempolimit: Legendary kennt keins. Jede Verbindung wartet nach einem Stueck so lange,
     bis ihr Anteil am Limit eingehalten ist."""
@@ -197,13 +234,53 @@ class _LimitedWorker(DLWorker):
             return response
 
         self.session.get = limited_get
-        super().run()
+        _crash_safe(self, super().run)
 
 
 class _LimitedManager(DLManager):
     """Legendarys Download-Manager laeuft als eigener Prozess und startet dort die Arbeiter.
     Diese Klasse sorgt dafuer, dass der Prozess dieses Modul laedt - auch in der fertigen exe,
-    sonst bekaeme er die Original-Arbeiter ohne Tempolimit."""
+    sonst bekaeme er die Original-Arbeiter ohne Tempolimit.
+
+    Ausserdem: Legendary merkt nicht, wenn ein Arbeiter abstuerzt, und wartet dann ewig auf dessen
+    Download-Stueck. Und stirbt der Manager selbst, haelt Legendary den Download fuer fertig."""
+
+    def run_real(self):
+        _die_with_parent()
+        threading.Thread(target=self._watch_workers, daemon=True).start()
+        super().run_real()
+
+    def _watch_workers(self):
+        # 0 = normal fertig, -15 = am Ende von Legendary selbst beendet (terminate)
+        while True:
+            time.sleep(1)
+            dead = []
+            for child in list(self.children):
+                try:
+                    if child.exitcode not in (None, 0, -15):
+                        dead.append(child)
+                except (AssertionError, ValueError):  # gerade im Start
+                    pass
+            if dead:
+                break
+        try:
+            for child in dead:
+                self.log.error(f"{child.name} crashed (exit code {child.exitcode}), stopping download")
+            for child in list(self.children):
+                if child.exitcode is None:
+                    child.kill()
+            time.sleep(1)
+            if os.name != "nt":
+                self.shared_memory.unlink()
+        finally:
+            os._exit(CRASH_EXIT)
+
+    def join(self, timeout=None):
+        super().join(timeout)
+        if self.exitcode:  # sonst traegt Legendary die unvollstaendige Installation als fertig ein
+            time.sleep(0.5)
+            print(f"[Siccora] Download-Prozess abgestuerzt (Code {self.exitcode})", flush=True)
+            os._exit(CRASH_EXIT)
 
 
 def _no_dlc_lookup(self, app_name, platform="Windows"):
@@ -272,6 +349,8 @@ lcore.LegendaryCore.uninstall_tag = _never_delete_deselected
 DLManager.run_analysis = _run_analysis_without_tag_deletes
 lcore.DLManager = _LimitedManager
 dl_manager.DLWorker = _LimitedWorker
+dl_manager.FileWorker = _SafeFileWorker
+dl_manager.exit = sys.exit
 
 if "download" in sys.argv[1:]:
     # Reiner Download (Fab-Assets in einen Zwischenordner) schreibt nichts in

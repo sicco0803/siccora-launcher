@@ -177,6 +177,8 @@ EN = {
     "Bitte zuerst das Spiel installieren.": "Please install the game first.",
     "Großes Paket – bereite Download speichersparend vor …": "Large package – preparing a memory-saving download …",
     "Zu wenig Arbeitsspeicher für dieses Paket. Bitte andere Programme schließen oder weniger optionale Komponenten wählen.": "Not enough memory for this package. Please close other programs or choose fewer optional components.",
+    "Download wurde unterbrochen – setze automatisch fort …": "Download was interrupted – resuming automatically …",
+    "Der Download wurde mehrmals unerwartet unterbrochen.": "The download was unexpectedly interrupted several times.",
     "Entfernt – aber {n} Dateien ließen sich nicht löschen (vielleicht von einem anderen Programm geöffnet). Bitte den Ordner von Hand löschen: {path}": "Removed – but {n} files could not be deleted (maybe opened by another program). Please delete the folder manually: {path}",
     "Spiele laufen unter Linux über Proton oder Wine. Bitte zuerst in den Einstellungen unter „Spiele starten mit“ eine Version wählen.": "On Linux, games run through Proton or Wine. Please choose a version under “Start games with” in the settings first.",
     "Diese Proton- oder Wine-Version wurde nicht gefunden.": "This Proton or Wine version was not found.",

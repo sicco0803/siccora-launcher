@@ -128,6 +128,8 @@ TEXTS = {
     "Bitte zuerst das Spiel installieren.": "Instala primeiro o jogo.",
     "Großes Paket – bereite Download speichersparend vor …": "Pacote grande – a preparar uma transferência que poupa memória …",
     "Zu wenig Arbeitsspeicher für dieses Paket. Bitte andere Programme schließen oder weniger optionale Komponenten wählen.": "Memória insuficiente para este pacote. Feche outros programas ou escolha menos componentes opcionais.",
+    "Download wurde unterbrochen – setze automatisch fort …": "Download interrompido – retomando automaticamente …",
+    "Der Download wurde mehrmals unerwartet unterbrochen.": "O download foi interrompido várias vezes de forma inesperada.",
     "Entfernt – aber {n} Dateien ließen sich nicht löschen (vielleicht von einem anderen Programm geöffnet). Bitte den Ordner von Hand löschen: {path}": "Removido – mas {n} arquivos não puderam ser apagados (talvez abertos por outro programa). Apague a pasta manualmente: {path}",
     "Spiele laufen unter Linux über Proton oder Wine. Bitte zuerst in den Einstellungen unter „Spiele starten mit“ eine Version wählen.": "No Linux, os jogos rodam via Proton ou Wine. Escolha primeiro uma versão nas configurações em “Iniciar jogos com”.",
     "Diese Proton- oder Wine-Version wurde nicht gefunden.": "Esta versão do Proton ou do Wine não foi encontrada.",

@@ -14,7 +14,7 @@ a = Analysis(
     datas=[(os.path.join(APP, "ui"), "ui")],
     # Legendary und unsere Hintergrund-Module werden teils erst zur Laufzeit geladen
     hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main"],
-    excludes=["tkinter", "PIL", "PyInstaller", "setuptools", "pkg_resources"],
+    excludes=["_wmi", "tkinter", "PIL", "PyInstaller", "setuptools", "pkg_resources"],
     noarchive=False,
 )
 

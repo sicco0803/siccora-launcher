@@ -45,6 +45,8 @@ RE_DL_SIZE = re.compile(r"Download size: ([\d.]+) MiB")
 RE_INSTALL_SIZE = re.compile(r"Install size: ([\d.]+) MiB")
 RE_MOVE = re.compile(r"^MOVE_PROGRESS (\d+) (\d+)")
 RE_SHM = re.compile(r"shared memory cache is smaller than required: [\d.]+ MiB < ([\d.]+) MiB")
+CRASH_EXIT = 75  # wie lgd_run.CRASH_EXIT
+CRASH_RETRIES = 5
 RE_PROBLEM = re.compile(r"(ERROR|CRITICAL|FATAL|Failure):?\s*(.*)")
 RE_UP_TO_DATE = re.compile(r"Download size is 0")
 RE_INSTALL_PATH = re.compile(r"Install path: (.+)$")
@@ -587,11 +589,36 @@ class Downloads:
             egl_pending_add(app)
 
     def _exec(self, job, cmd, extra_env=None):
+        """Hilfsprozess ausfuehren. Stuerzt dabei ein Download-Prozess ab, von selbst fortsetzen
+        (wie Pause + Fortsetzen: fertige Dateien bleiben erhalten)."""
+        for attempt in range(CRASH_RETRIES + 1):
+            code = self._exec_once(job, cmd, extra_env)
+            if code != CRASH_EXIT or job["status"] != "running":
+                break
+            debuglog.log("job", "Download-Prozess abgestuerzt", app=job.get("appName"), attempt=attempt + 1)
+            if attempt == CRASH_RETRIES:
+                self._fail(job, "Der Download wurde mehrmals unerwartet unterbrochen.")
+                break
+            if not job.get("inAfterCheck"):  # Legendary zaehlt beim neuen Versuch wieder ab 0
+                job["dlBefore"] = (job.get("dlBefore") or 0) + (job.get("downloadedMb") or 0)
+                job["wrBefore"] = (job.get("wrBefore") or 0) + (job.get("writtenMb") or 0)
+                job["downloadedMb"] = job["writtenMb"] = 0
+            if job["action"] != "repair":
+                job["resumeBase"] = job["progress"]
+            job["speed"], job["eta"] = 0.0, ""
+            job["message"], job["msgVars"] = "Download wurde unterbrochen – setze automatisch fort …", {}
+            for _ in range(10):
+                if job["status"] != "running":
+                    return False
+                time.sleep(0.3)
+        return code == 0 and job["status"] == "running"
+
+    def _exec_once(self, job, cmd, extra_env=None):
         env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", SICCORA_SETTINGS=settings.PATH,
                    SICCORA_WORKERS=str(_connections()), **(extra_env or {}))
         with self._lock:
             if job["status"] != "running":
-                return False
+                return None
             proc = self._procs[job["id"]] = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
                 text=True, encoding="utf-8", errors="replace", **plat.child_kwargs())
@@ -611,7 +638,7 @@ class Downloads:
         debuglog.job_line(job, f"<<< beendet mit {code} nach {time.time() - began:.1f}s, Status {job['status']}")
         with self._lock:
             self._procs.pop(job["id"], None)
-        return code == 0 and job["status"] == "running"
+        return code
 
     @staticmethod
     def _parse(job, line):

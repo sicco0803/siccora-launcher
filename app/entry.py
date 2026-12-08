@@ -7,6 +7,7 @@ eigene Python-Prozesse erledigen, uebernimmt deshalb dieselbe exe:
   SiccoraLauncher.exe --bridge ...    -> Abgleich Epic Launcher / Komponenten
   SiccoraLauncher.exe --selftest DATEI -> Oberflaeche oeffnen, Zustand in DATEI schreiben, beenden
 """
+from backend import no_wmi  # noqa: F401 - muss zuerst kommen, gilt auch fuer die Download-Arbeiter
 import multiprocessing
 import os
 import sys
@@ -79,10 +80,14 @@ if __name__ == "__main__":
     except Exception:  # noqa: BLE001
         # Scheitert ein Download-Arbeiter schon beim Start (z. B. Windows-Speicher erschoepft), zeigte
         # PyInstaller sonst ein Fehlerfenster, das auf einen Klick wartet - Fehler nur protokollieren
-        import traceback
-        traceback.print_exc()
-        sys.stderr.flush()
-        os._exit(1)
+        # (in diesen Prozessen gibt es keine Konsole: sys.stderr ist None, bis _console_streams lief)
+        try:
+            import traceback
+            _console_streams()
+            traceback.print_exc()
+            sys.stderr.flush()
+        finally:
+            os._exit(1)
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode == "--lgd":
         _background(_lgd)
