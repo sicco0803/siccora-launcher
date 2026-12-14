@@ -18,7 +18,7 @@ import stat
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
-from . import plat
+from . import egl_v2, plat
 from . import settings
 
 KEPT_MARKER = ".siccora-version"
@@ -52,7 +52,8 @@ def epic_vault_dirs():
                             dirs.append(path)
         except OSError:
             pass
-    return dirs
+    known = {os.path.normcase(d) for d in dirs}
+    return dirs + [d for d in egl_v2.vault_dirs() if os.path.normcase(d) not in known]
 
 
 def epic_cached():

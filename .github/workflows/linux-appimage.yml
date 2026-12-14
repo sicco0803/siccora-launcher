@@ -29,3 +29,84 @@ jobs:
           name: appimage
           path: dist/*.AppImage
           if-no-files-found: error
+          retention-days: 14  # Testbuilds raeumt GitHub nach 14 Tagen selbst weg (Speicher im privaten Repo begrenzt)
+
+  # Startpruefung: frisches Arch-System (wie CachyOS) mit GTK, aber OHNE WebKitGTK. Der Launcher muss
+  # dann den Hinweis mit dem pacman-Befehl ausgeben, statt still nicht zu starten.
+  startcheck:
+    needs: build
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage
+      - name: GTK + virtueller Bildschirm (kein WebKit)
+        run: pacman -Syu --noconfirm gtk3 xorg-server-xvfb xorg-xauth
+      - name: Launcher starten, Hinweis erwartet
+        run: |
+          chmod +x SiccoraLauncher-*.AppImage
+          ./SiccoraLauncher-*.AppImage --appimage-extract > /dev/null
+          set +e
+          LANG=C timeout 25 xvfb-run -a ./squashfs-root/AppRun > out.txt 2>&1
+          echo "Exit: $?"
+          set -e
+          cat out.txt
+          # ohne gobject-introspection-runtime: genau die beiden fehlenden Pakete nennen
+          grep -q "sudo pacman -S --needed gobject-introspection-runtime webkit2gtk-4.1" out.txt
+      - name: Mit Introspektionsdaten, ohne WebKit - nur WebKit fehlt, Hinweisfenster erscheint
+        run: |
+          pacman -S --noconfirm gobject-introspection-runtime xdotool > /dev/null
+          cat > fenster.sh <<'SH'
+          LANG=C ./squashfs-root/AppRun > out2.txt 2>&1 & P=$!
+          sleep 10
+          xdotool search --name "^Siccora Launcher$" > fenster.txt 2>&1
+          pkill -P $P 2>/dev/null; kill $P 2>/dev/null; true
+          SH
+          xvfb-run -a sh fenster.sh
+          cat out2.txt
+          grep -q "missing: WebKitGTK 4.1\.$" out2.txt
+          grep -q "sudo pacman -S --needed webkit2gtk-4.1$" out2.txt
+          test -s fenster.txt && echo "Hinweisfenster offen"
+      - name: Mit WebKit - Launcher startet normal (Selbsttest)
+        run: |
+          pacman -S --noconfirm webkit2gtk-4.1 > /dev/null
+          set +e
+          # nur im Container: dort fehlen die Rechte fuer WebKits eigene Sandbox
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LANG=C timeout 120 xvfb-run -a ./squashfs-root/AppRun --selftest "$PWD/selftest.json" > out3.txt 2>&1
+          echo "Exit: $?"
+          set -e
+          tail -15 out3.txt
+          cat selftest.json
+          grep -q '"version"' selftest.json
+
+  # Startpruefung auf Linux Mint: mit den normalen Paketen muss der Launcher wirklich starten
+  mintcheck:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["linuxmintd/mint21.3-amd64", "linuxmintd/mint22-amd64", "linuxmintd/mint22.3-amd64"]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage
+      - name: GTK, WebKit und virtueller Bildschirm
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth > /dev/null
+          cat /etc/os-release | head -4; ldd --version | head -1
+      - name: Selbsttest
+        run: |
+          chmod +x SiccoraLauncher-*.AppImage
+          ./SiccoraLauncher-*.AppImage --appimage-extract > /dev/null
+          set +e
+          # nur im Container: dort fehlen die Rechte fuer WebKits eigene Sandbox
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LANG=C timeout 120 xvfb-run -a ./squashfs-root/AppRun --selftest "$PWD/selftest.json" > out.txt 2>&1
+          echo "Exit: $?"
+          set -e
+          tail -15 out.txt
+          cat selftest.json
+          grep -q '"version"' selftest.json

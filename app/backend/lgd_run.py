@@ -338,6 +338,24 @@ def _delete_folder(path, recursive=True):
 _orig_delete_filelist, _orig_delete_folder = lcore.delete_filelist, lcore.delete_folder
 lcore.delete_filelist, lcore.delete_folder = _delete_filelist, _delete_folder
 
+_last_tick = [0.0]
+
+
+def _rising_counter():
+    """Uhr fuer Legendarys Pruef-Tempoanzeige, die nie zweimal denselben Wert liefert. Legendary teilt
+    bei Dateien ueber 512 MiB durch (jetzt - Start); in VMs (kvm-clock) liefert perf_counter bei sehr
+    schnellem Lesen manchmal zweimal denselben Wert -> ZeroDivisionError -> die Datei galt als
+    "fehlend" und wurde sinnlos neu geladen (ARK DevKit: 73 der groessten Dateien, ~100 GB)."""
+    now = time.perf_counter()
+    if now <= _last_tick[0]:
+        now = _last_tick[0] + 1e-6
+    _last_tick[0] = now
+    return now
+
+
+import legendary.lfs.utils as lutils  # noqa: E402
+lutils.perf_counter = _rising_counter
+
 import legendary.cli as lcli  # noqa: E402
 _validate_files = lcli.validate_files
 lcli.validate_files = _validate_without_cache

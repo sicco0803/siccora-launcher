@@ -12,7 +12,10 @@ APP = os.path.join(HERE, "..", "app")
 # Nur was Python selbst braucht, kommt ins Paket. Alles andere (GTK, WebKit, Grafik, TLS ...)
 # liefert das System - mitgelieferte Kopien kollidieren sonst mit den Systemversionen.
 KEEP_LIBS = ("libpython3", "libssl.", "libcrypto.", "libffi.", "libz.", "libbz2.", "liblzma.", "libexpat.",
-             "libsqlite3.", "libuuid.", "libreadline.", "libtinfo.", "libmpdec.", "libzstd.")
+             "libsqlite3.", "libuuid.", "libreadline.", "libtinfo.", "libmpdec.", "libzstd.",
+             # PyGObjects Bruecke zu GTK: auf Arch/CachyOS nicht vorinstalliert (dort nur girepository-2.0).
+             # Mitgeliefert, damit der Launcher auch dann starten bzw. sein Hinweisfenster zeigen kann.
+             "libgirepository-1.0.")
 
 
 def keep(dest):
@@ -27,9 +30,10 @@ def keep(dest):
 a = Analysis(
     [os.path.join(APP, "entry.py")],
     pathex=[APP],
-    datas=[(os.path.join(APP, "ui"), "ui")],
+    datas=[(os.path.join(APP, "ui"), "ui"), (os.path.join(APP, "plugin_sdk"), "plugin_sdk")],
     hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main", "gi", "webview.platforms.gtk"],
-    excludes=["tkinter", "PIL", "PyInstaller", "webview.platforms.winforms", "webview.platforms.edgechromium",
+    # Pillow gehoert seit den Plugins dazu (Bilder verkleinern, backend/image_ops.py), nur ohne das grosse AVIF
+    excludes=["tkinter", "PIL._avif", "PIL.AvifImagePlugin", "PyInstaller", "webview.platforms.winforms", "webview.platforms.edgechromium",
               "webview.platforms.qt", "webview.platforms.cocoa", "clr", "clr_loader", "pythonnet"],
     # keine GTK-/WebKit-Typelibs und -Bibliotheken einsammeln (kommen vom System)
     hooksconfig={"gi": {"module-versions": {}}},

@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import time
 
-from . import plat
+from . import egl_v2, plat
 from .downloads import BRIDGE, LEGENDARY, NO_WINDOW
 from .epic import _load, _save, legendary_dir
 
@@ -53,6 +53,9 @@ def _from_egl(app):
             continue
         if data.get("AppName") == app and data.get("LaunchExecutable"):
             return data["LaunchExecutable"], data.get("LaunchCommand") or ""
+    item = egl_v2.find(app)
+    if item and item["LaunchExecutable"]:
+        return item["LaunchExecutable"], item["LaunchCommand"]
     return None
 
 
@@ -71,14 +74,100 @@ def target(app, install_path):
 
 
 def start(app, title, kind, install_path):
+    """-> None (gestartet) oder Fehlerschluessel: "NOT_FOUND", "NO_RUNNER" (nur Linux)."""
     tgt = target(app, install_path)
     if not tgt:
-        return False
+        return "NOT_FOUND"
     exe, params = tgt
+    if not plat.WINDOWS:  # Linux: DevKits sind Windows-Programme -> ueber Proton/Wine
+        from . import proton, settings
+        runner = proton.get(settings.get("toolRunner") or settings.get("gameRunner"))
+        if not runner:
+            return "NO_RUNNER"
+        import threading
+        threading.Thread(target=_start_linux, args=(app, exe, params, install_path, runner), daemon=True).start()
+        record(app, title, kind)
+        return None
     # eine Befehlszeile wie beim Epic Launcher; Arbeitsordner = Installationsordner
-    subprocess.Popen(f'"{exe}" {params}'.strip(), cwd=install_path, close_fds=True, **plat.detached_kwargs())
+    plat.start_detached(f'"{exe}" {params}'.strip(), cwd=install_path)
     record(app, title, kind)
-    return True
+    return None
+
+
+def linux_log(app):
+    import re
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", app)[:80] or "app"
+    folder = os.path.join(plat.data_dir(), "logs")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, f"start-{safe}.log")
+
+
+def _prereqs(log, runner, prefix, install_path):
+    """Linux, vor dem ersten Start im Prefix: Epics Voraussetzungen einrichten (Visual C++, DirectX-Teile)."""
+    from . import proton
+    setup = proton.prereq_installer(install_path)
+    marker = os.path.join(prefix, proton.PREREQ_DONE)
+    if not setup or os.path.isfile(marker):
+        return
+    log.write("Erster Start: richte Visual C++/DirectX aus dem DevKit ein (UEPrereqSetup) ...\n")
+    log.flush()
+    cmd, env = proton.command(runner, prefix, setup, ["/quiet", "/norestart"])
+    try:
+        code = subprocess.run(cmd, cwd=os.path.dirname(setup), env=dict(os.environ, **env), stdout=log,
+                              stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=900).returncode
+        log.write(f"UEPrereqSetup beendet (Code {code})\n\n")
+        # 0 = ok, 3010 = ok (Neustart empfohlen), 1638 = neuere Version schon da
+        if code in (0, 3010, 1638):
+            with open(marker, "w", encoding="utf-8") as f:
+                f.write(str(time.time()))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.write(f"UEPrereqSetup fehlgeschlagen: {e} - starte trotzdem\n\n")
+    log.flush()
+
+
+def _app_at(install_path):
+    """appName der Installation in diesem Ordner oder None."""
+    want = os.path.realpath(install_path)
+    try:
+        with open(os.path.join(legendary_dir(), "installed.json"), encoding="utf-8") as f:
+            return next((app for app, ig in json.load(f).items()
+                         if ig.get("install_path") and os.path.realpath(ig["install_path"]) == want), None)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def windows_command(install_path, exe, args):
+    """Linux, fuer offizielle Plugins (Map Doctor): (Befehl, Umgebung) fuer ein Windows-Programm eines DevKits -
+    mit derselben Proton-Auswahl und demselben Prefix wie beim normalen Start. None = kein Proton/Wine gewaehlt.
+    Kann beim ersten Mal dauern (Voraussetzungen), also nicht im Fenster-Thread aufrufen."""
+    import hashlib
+    from . import proton, settings
+    runner = proton.get(settings.get("toolRunner") or settings.get("gameRunner"))
+    if not runner:
+        return None
+    app = _app_at(install_path) or "devkit-" + hashlib.sha256(os.path.realpath(install_path).encode()).hexdigest()[:12]
+    prefix = proton.prefix_dir(app)
+    cmd, env = proton.command(runner, prefix, exe, args)  # legt den Prefix-Ordner an
+    with open(linux_log(app + "-tools"), "w", encoding="utf-8", errors="replace") as log:
+        _prereqs(log, runner, prefix, install_path)
+    return cmd, env
+
+
+def _start_linux(app, exe, params, install_path, runner):
+    """Im Hintergrund: beim ersten Start Epics Voraussetzungen im Prefix einrichten, dann das Programm
+    starten. Alle Ausgaben (auch von Proton) landen in logs/start-<app>.log - hilft bei Problemen."""
+    from . import proton
+    prefix = proton.prefix_dir(app)
+    log_path = linux_log(app)
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+        log.write(f"Runner: {runner['name']} ({runner['path']})\nPrefix: {prefix}\nProgramm: {exe}\nParameter: {params}\n\n")
+        log.flush()
+        _prereqs(log, runner, prefix, install_path)
+        cmd, env = proton.command(runner, prefix, exe, proton.split_params(params))
+        log.write("Start: " + " ".join(cmd) + "\n\n")
+        log.flush()
+        plat.start_detached(cmd, cwd=install_path, env=dict(os.environ, **env), stdout=log, stderr=subprocess.STDOUT,
+                            stdin=subprocess.DEVNULL)
 
 
 # Update-Pruefung uebernimmt die Startseite; ein veraltetes Spiel soll trotzdem starten koennen

@@ -1,0 +1,292 @@
+/* @design
+   name:    Siccora Ember (default)
+   name-de: Siccora Ember (Standard)
+   name-es: Siccora Ember (predeterminado)
+   name-fr: Siccora Ember (par défaut)
+   name-it: Siccora Ember (predefinito)
+   name-nl: Siccora Ember (standaard)
+   name-pl: Siccora Ember (domyślny)
+   name-pt: Siccora Ember (padrão)
+   base:    siccora
+   light:   no
+   order:   0
+   extras:  hero
+*/
+/* Siccora Ember: the default design since 2026-12-06 - the classic Siccora look, turned up. Same DNA - warm black, Siccora amber #E8A030,
+   Oswald capitals, sharp edges - but forged: a calm steel background lit from the amber seam, cut corners like
+   machined metal, angled amber blades for the active page and the buttons, huge titles,
+   a cinematic title image.
+   Performance: everything that moves all the time only uses transform/opacity
+   (no animated shadows or text effects - those repaint every frame).
+   Every rule here starts with :root[data-theme="ember"] so it only applies to this design.
+   Guide: DESIGNS.md */
+
+:root[data-theme="ember"] {
+  --bg: #0E0A07;
+  --surface: #18120E;
+  --raised: #221A14;
+  --line: #3B2D23;
+  --line-soft: #2A2019;
+  --ink: #F8F2E9;
+  --muted: #B6A698;
+  --faint: #8C7D70;
+  --brand: #E8A030;
+  --amber: #FFC261;
+  --ember: #FF6A1F;
+  --on-brand: #160F08;
+  --ok: #8BD06E;
+  --warn: #FFC261;
+  --danger: #FF6B4F;
+  --cut: 14px;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 .85 0 0 0 0 .7 0 0 0 .5 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ---- Background: the same dark forged steel as the sidebar, lit softly from the amber seam.
+   Calm and static on purpose (2026-12-06: grain, hatching and rising embers did not match the menu). */
+:root[data-theme="ember"] body { background: var(--bg); }
+:root[data-theme="ember"] body::before {
+  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(38vmax 60vh at 0% 32%, rgba(232, 160, 48, .075), transparent 70%),
+    radial-gradient(70vmax 40vh at 30% -8%, rgba(255, 194, 97, .045), transparent 70%),
+    linear-gradient(180deg, #17110D 0%, var(--bg) 42%, #0B0806 100%);
+}
+:root[data-theme="ember"] main { position: relative; z-index: 1; }
+:root[data-theme="ember"] ::selection { background: var(--brand); color: var(--on-brand); }
+:root[data-theme="ember"] ::-webkit-scrollbar-thumb { background: var(--line); }
+:root[data-theme="ember"] ::-webkit-scrollbar-thumb:hover { background: var(--brand); }
+
+/* ---- Sidebar: dark steel with a glowing amber seam ------------------------------------ */
+:root[data-theme="ember"] .side {
+  position: relative; z-index: 2; border-right: 0;
+  background: linear-gradient(180deg, #1C1510 0%, #120D0A 55%, #0E0A08 100%);
+}
+:root[data-theme="ember"] .side::after {
+  content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 1px; pointer-events: none;
+  background: linear-gradient(180deg, transparent 0%, rgba(232, 160, 48, .9) 30%, rgba(255, 106, 31, .7) 60%, transparent 100%);
+}
+:root[data-theme="ember"] .brand { padding-bottom: 28px; }
+:root[data-theme="ember"] .brand img { filter: drop-shadow(0 0 14px rgba(232, 160, 48, .55)); }
+:root[data-theme="ember"] .brand > span { color: var(--brand); text-shadow: 0 0 22px rgba(232, 160, 48, .35); }
+
+:root[data-theme="ember"] .nav {
+  position: relative; margin: 1px 20px 1px 0; padding: 9px 10px 9px 22px; border-left: 0;
+  letter-spacing: .14em; color: var(--muted); transition: color .2s, transform .3s var(--ease);
+}
+/* A small amber notch slides in on hover */
+:root[data-theme="ember"] .nav::after {
+  content: ""; position: absolute; left: 8px; top: 50%; width: 6px; height: 2px; background: var(--brand);
+  transform: translate(-10px, -50%) scaleX(0); transform-origin: left; transition: transform .3s var(--ease);
+}
+:root[data-theme="ember"] .nav:hover { color: var(--ink); background: transparent; transform: translateX(3px); }
+:root[data-theme="ember"] .nav:hover::after { transform: translate(0, -50%) scaleX(1); }
+/* Active page: an angled amber blade */
+:root[data-theme="ember"] .nav.active {
+  color: var(--on-brand); transform: none;
+  background: linear-gradient(100deg, var(--amber) 0%, var(--brand) 45%, var(--ember) 130%);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 9px) 100%, 0 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+:root[data-theme="ember"] .nav.active::after { display: none; }
+:root[data-theme="ember"] .nav-settings { margin-top: 14px; border-top-color: var(--line-soft); }
+:root[data-theme="ember"] .count {
+  background: var(--brand); color: var(--on-brand); padding: 0 7px;
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+}
+:root[data-theme="ember"] .nav:has(> .count:not([hidden])) { padding-right: 14px; }
+:root[data-theme="ember"] .nav.active .count { background: var(--on-brand); color: var(--amber); }
+:root[data-theme="ember"] .account { border-top-color: var(--line-soft); }
+:root[data-theme="ember"] .dot.on { box-shadow: 0 0 10px rgba(139, 208, 110, .8); }
+
+/* ---- Titles: big, forged capitals with an amber blade underneath ----------------------- */
+:root[data-theme="ember"] main { padding-top: clamp(24px, 3.6vw, 56px); }
+:root[data-theme="ember"] .bar h1 {
+  font-size: clamp(42px, 4.8vw, 82px); line-height: .95; letter-spacing: .015em; color: var(--ink);
+  text-shadow: 0 0 40px rgba(232, 160, 48, .12);
+}
+:root[data-theme="ember"] .bar h1::after {
+  content: ""; display: block; width: 78px; height: 5px; margin-top: 14px;
+  background: linear-gradient(90deg, var(--amber), var(--brand) 50%, var(--ember));
+  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+}
+:root[data-theme="ember"] .home-head h2,
+:root[data-theme="ember"] h2.section { letter-spacing: .14em; color: var(--ink); }
+:root[data-theme="ember"] .home-head h2::before,
+:root[data-theme="ember"] h2.section::before { content: "//"; margin-right: .45em; color: var(--brand); letter-spacing: 0; }
+:root[data-theme="ember"] .link:hover { color: var(--amber); }
+
+/* Search and filters: sharp, amber when focused */
+:root[data-theme="ember"] .tools input:focus,
+:root[data-theme="ember"] .tools select:focus { border-color: var(--brand); outline: none; box-shadow: 0 0 0 1px var(--brand), 0 0 22px -6px rgba(232, 160, 48, .6); }
+
+/* ---- Tiles and cards: machined plates with a cut corner -------------------------------- */
+:root[data-theme="ember"] .tile,
+:root[data-theme="ember"] .card {
+  position: relative; border: 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .025), transparent 40%), var(--surface);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut)));
+  transition: transform .45s var(--ease), background .25s;
+}
+/* An amber edge that shoots across the bottom on hover */
+:root[data-theme="ember"] .tile::after,
+:root[data-theme="ember"] .card::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 3; pointer-events: none;
+  background: linear-gradient(90deg, var(--amber), var(--brand) 50%, var(--ember));
+  transform: scaleX(0); transform-origin: left; transition: transform .5s var(--ease);
+}
+:root[data-theme="ember"] .tile:hover,
+:root[data-theme="ember"] .card:hover { transform: translateY(-6px); background: linear-gradient(180deg, rgba(232, 160, 48, .07), transparent 50%), var(--raised); }
+:root[data-theme="ember"] .tile:hover::after,
+:root[data-theme="ember"] .card:hover::after { transform: scaleX(1); }
+:root[data-theme="ember"] .tile .img,
+:root[data-theme="ember"] .card .img { position: relative; }
+/* Ember light rises from the bottom of the picture on hover */
+:root[data-theme="ember"] .tile .img::after,
+:root[data-theme="ember"] .card .img::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: 0;
+  background: linear-gradient(0deg, rgba(255, 106, 31, .35), rgba(232, 160, 48, .08) 40%, transparent 70%);
+  transition: opacity .4s;
+}
+:root[data-theme="ember"] .tile:hover .img::after,
+:root[data-theme="ember"] .card:hover .img::after { opacity: 1; }
+:root[data-theme="ember"] .tile .img img,
+:root[data-theme="ember"] .card .img img { transition: transform .9s var(--ease), filter .4s; filter: saturate(.9) contrast(1.05); }
+:root[data-theme="ember"] .tile:hover .img img,
+:root[data-theme="ember"] .card:hover .img img { transform: scale(1.08); filter: saturate(1.1) contrast(1.08); }
+:root[data-theme="ember"] .tile-title,
+:root[data-theme="ember"] .card .title { color: var(--ink); }
+:root[data-theme="ember"] .tile-foot strong { color: var(--amber); }
+:root[data-theme="ember"] .status-box {
+  border: 0; background: linear-gradient(160deg, rgba(232, 160, 48, .06), transparent 40%), var(--surface);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+}
+
+/* Cards rise into view while scrolling (only where the browser supports it; otherwise they just show) */
+@supports (animation-timeline: view()) {
+  :root[data-theme="ember"] .grid > .card {
+    animation: ember-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 40%;
+  }
+}
+@keyframes ember-rise { from { opacity: 0; translate: 0 44px; } }
+
+/* ---- Buttons: angled amber blades ------------------------------------------------------- */
+:root[data-theme="ember"] .btn {
+  font-family: var(--font-display); text-transform: uppercase; letter-spacing: .1em;
+  transition: background .2s, transform .2s var(--ease), filter .2s;
+}
+:root[data-theme="ember"] .btn:not(.ghost):not(.danger) {
+  border-color: transparent; padding-left: 16px; padding-right: 16px;
+  background: linear-gradient(100deg, var(--amber), var(--brand) 55%, #D9822A);
+  clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+}
+:root[data-theme="ember"] .btn:not(.ghost):not(.danger):not(:disabled):hover {
+  background: linear-gradient(100deg, #FFD88F, var(--amber) 55%, var(--brand)); filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+:root[data-theme="ember"] .btn.ghost:hover:not(:disabled) { border-color: var(--brand); color: var(--amber); }
+:root[data-theme="ember"] .btn.danger { color: var(--danger); border-color: rgba(255, 107, 79, .4); }
+
+/* ---- Settings, lists, dialogs ---------------------------------------------------------- */
+:root[data-theme="ember"] .setting {
+  border-color: var(--line-soft); background: rgba(24, 18, 14, .85);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  transition: background .2s, box-shadow .25s;
+}
+:root[data-theme="ember"] .setting:hover { background: rgba(34, 26, 20, .92); box-shadow: inset 3px 0 0 var(--brand); }
+:root[data-theme="ember"] :is(.theme-tile, .design-card) { background: rgba(24, 18, 14, .85); clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%); }
+:root[data-theme="ember"] .theme-tile.active { box-shadow: inset 0 0 0 1px var(--brand), inset 0 -3px 0 var(--brand); }
+:root[data-theme="ember"] .settings-tabs .tab.active { clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%); }
+:root[data-theme="ember"] .switch input:checked + span { background: linear-gradient(90deg, var(--brand), var(--amber)); }
+:root[data-theme="ember"] .fill { background: linear-gradient(90deg, var(--ember), var(--brand) 60%, var(--amber)); box-shadow: 0 0 12px rgba(232, 160, 48, .5); }
+:root[data-theme="ember"] .overlay { background: rgba(8, 5, 3, .72); backdrop-filter: blur(8px); }
+:root[data-theme="ember"] .panel {
+  border-color: var(--line); background: linear-gradient(170deg, rgba(232, 160, 48, .06), transparent 35%), var(--surface);
+  box-shadow: 0 40px 120px -30px rgba(0, 0, 0, .95), 0 0 0 1px rgba(232, 160, 48, .08);
+  animation: ember-pop .4s var(--ease);
+}
+@keyframes ember-pop { from { opacity: 0; transform: translateY(16px); } }
+
+/* ---- Home page: cinematic title image ------------------------------------------------- */
+:root[data-theme="ember"] .hero {
+  display: block; position: relative; isolation: isolate; flex: none; overflow: hidden;
+  height: clamp(260px, 44vh, 520px);
+  background: radial-gradient(120% 140% at 100% 100%, #4A2208 0%, transparent 55%), var(--surface);
+  clip-path: polygon(0 0, calc(100% - 28px) 0, 100% 28px, 100% 100%, 28px 100%, 0 calc(100% - 28px));
+}
+:root[data-theme="ember"] .hero > img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%;
+  animation: ember-camera 32s ease-in-out infinite alternate;
+}
+@keyframes ember-camera {
+  from { transform: scale(1.05) translate3d(0, 0, 0); }
+  to   { transform: scale(1.15) translate3d(-2%, -1.5%, 0); }
+}
+:root[data-theme="ember"] .hero::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background:
+    radial-gradient(70% 90% at 10% 110%, rgba(255, 106, 31, .35), transparent 60%),
+    linear-gradient(90deg, rgba(14, 10, 7, .96) 0%, rgba(14, 10, 7, .62) 42%, rgba(14, 10, 7, 0) 78%),
+    linear-gradient(0deg, rgba(14, 10, 7, .85) 0%, rgba(14, 10, 7, 0) 55%),
+    var(--grain);
+}
+/* A beam of light runs along the bottom edge now and then */
+:root[data-theme="ember"] .hero::before {
+  content: ""; position: absolute; left: 0; bottom: 0; width: 40%; height: 2px; z-index: 3; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--amber), var(--ember), transparent);
+  animation: ember-beam 6s var(--ease) infinite;
+}
+@keyframes ember-beam {
+  0%   { transform: translateX(-100%); opacity: 0; }
+  10%  { opacity: 1; }
+  55%  { transform: translateX(260%); opacity: 1; }
+  60%, 100% { transform: translateX(260%); opacity: 0; }
+}
+:root[data-theme="ember"] .hero-body {
+  position: absolute; left: clamp(26px, 3.8vw, 60px); right: 26%; bottom: clamp(24px, 4.4vh, 52px);
+  z-index: 2; display: flex; flex-direction: column; gap: 10px;
+}
+:root[data-theme="ember"] .hero-kicker {
+  align-self: flex-start; padding: 5px 16px; font: 500 12px var(--font-display); letter-spacing: .24em; text-transform: uppercase;
+  background: var(--brand); color: var(--on-brand);
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+:root[data-theme="ember"] .hero-title {
+  margin: 0; font: 500 clamp(44px, 6vw, 104px)/.92 var(--font-display); text-transform: uppercase; letter-spacing: .01em;
+  color: #fff; text-shadow: 0 4px 40px rgba(0, 0, 0, .6);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+:root[data-theme="ember"] .hero-row { display: flex; align-items: center; gap: 18px; margin-top: 12px; flex-wrap: wrap; }
+:root[data-theme="ember"] .hero-row .btn { padding: 12px 34px; font-size: 16px; }
+:root[data-theme="ember"] .hero-sub { color: rgba(255, 255, 255, .72); font-size: 13px; letter-spacing: .04em; }
+
+/* With the title image not everything fits the window: tiles keep their height, the page scrolls */
+:root[data-theme="ember"] .home { min-height: 0; }
+:root[data-theme="ember"] .home-main { gap: clamp(20px, 3.4vh, 40px); }
+:root[data-theme="ember"] .home-main > section:not(.hero) { flex: none; }
+:root[data-theme="ember"] #home-free,
+:root[data-theme="ember"] .home-main > section > .tiles { flex: none; }
+:root[data-theme="ember"] #home-free > * { flex: 1 1 0; min-width: 0; }
+:root[data-theme="ember"] .home .tile .img,
+:root[data-theme="ember"] .home .tile.free .img { flex: none; height: clamp(140px, 18vh, 210px); }
+
+/* Placeholder art (engines without a picture): glowing metal */
+:root[data-theme="ember"] .card .img:has(.engine-art),
+:root[data-theme="ember"] .tile .img:has(.engine-art),
+:root[data-theme="ember"] .status-art:has(.engine-art) {
+  background:
+    radial-gradient(110% 80% at 50% 120%, rgba(255, 106, 31, .4) 0%, transparent 60%),
+    radial-gradient(90% 70% at 0% 0%, rgba(232, 160, 48, .16) 0%, transparent 60%),
+    var(--grain), #1A120C;
+}
+:root[data-theme="ember"] .engine-art small { color: var(--amber); letter-spacing: .18em; }
+
+/* ---- Calm mode: no movement for people who switched it off in their system ------------- */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="ember"] *,
+  :root[data-theme="ember"] *::before,
+  :root[data-theme="ember"] *::after { animation: none !important; transition: none !important; }
+  :root[data-theme="ember"] .tile:hover,
+  :root[data-theme="ember"] .card:hover,
+  :root[data-theme="ember"] .nav:hover { transform: none; }
+}

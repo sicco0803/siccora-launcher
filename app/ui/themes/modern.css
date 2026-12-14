@@ -1,0 +1,27 @@
+/* @design
+   name:    Modern
+   base:    modern
+   light:   no
+   order:   10
+   extras:
+*/
+/* Modern: neutral dark grey, calm and familiar.
+   Every rule here starts with :root[data-theme="..."] so it only applies to this design.
+   Guide: DESIGNS.md */
+
+:root[data-theme="modern"] {
+  --bg: #0E1014;
+  --surface: #161920;
+  --raised: #1F232B;
+  --line: #2E333E;
+  --line-soft: #22262F;
+  --ink: #ECEEF2;
+  --muted: #A3AAB7;
+  --faint: #7E8693;
+  --brand: #E8A030;
+  --amber: #F2B858;
+  --on-brand: #1A1206;
+  --ok: #5FC48A;
+}
+:root[data-theme="modern"] .side { background: #12151A; border-right-color: #1D2027; }
+:root[data-theme="modern"] :is(.card, .tile):hover { border-color: var(--line); }

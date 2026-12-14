@@ -1,0 +1,440 @@
+/* @design
+   name:    Lumen
+   base:    modern
+   light:   no
+   order:   15
+   extras:  hero
+*/
+/* Lumen: graphite black, one electric lime accent, navigation in a floating bar at the top.
+   The room is alive: slow drifting light behind everything, film grain, light that runs
+   around a tile's edge when you point at it, cards that rise in as you scroll.
+   Every rule here starts with :root[data-theme="lumen"] so it only applies to this design.
+   Guide: DESIGNS.md */
+
+/* Animatable angle for the running edge light (name is prefixed, harmless in other designs) */
+@property --lumen-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+
+:root[data-theme="lumen"] {
+  --bg: #090A08;
+  --surface: #121410;
+  --raised: #1A1D17;
+  --line: #2D3128;
+  --line-soft: #1E211B;
+  --ink: #F3F5EE;
+  --muted: #A4AA9C;
+  --faint: #7A8072;
+  --brand: #C8F04A;
+  --brand-hi: #DBFF6E;
+  --brand-lo: #94CC1E;
+  --cyan: #5FD4FF;
+  --amber: #F4C46E;
+  --on-brand: #111804;
+  --ok: #6EE3A0;
+  --warn: #F4C46E;
+  --danger: #FF7B6B;
+  --radius: 18px;
+  --radius-sm: 10px;
+  --ease: cubic-bezier(.2, .9, .2, 1);
+  --glass: rgba(14, 16, 12, .62);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ---- The room: drifting light, a faint grid and film grain behind everything ------------ */
+:root[data-theme="lumen"] body {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  background: var(--bg);
+}
+:root[data-theme="lumen"] body::before {
+  content: ""; position: fixed; inset: -25vmax; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(34vmax 30vmax at 72% 22%, rgba(200, 240, 74, .26), transparent 70%),
+    radial-gradient(42vmax 36vmax at 18% 82%, rgba(70, 120, 255, .24), transparent 70%),
+    radial-gradient(28vmax 26vmax at 52% 58%, rgba(40, 220, 190, .12), transparent 70%);
+  animation: lumen-drift 42s ease-in-out infinite alternate;
+}
+:root[data-theme="lumen"] body::after {
+  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    var(--grain),
+    linear-gradient(rgba(255, 255, 255, .028) 1px, transparent 1px) 0 0 / 56px 56px,
+    linear-gradient(90deg, rgba(255, 255, 255, .028) 1px, transparent 1px) 0 0 / 56px 56px;
+  opacity: .55;
+  -webkit-mask: radial-gradient(120% 80% at 50% 0%, #000 0%, rgba(0, 0, 0, .35) 55%, transparent 85%);
+          mask: radial-gradient(120% 80% at 50% 0%, #000 0%, rgba(0, 0, 0, .35) 55%, transparent 85%);
+}
+@keyframes lumen-drift {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg); }
+  50%  { transform: translate3d(-5vmax, 4vmax, 0) rotate(10deg); }
+  100% { transform: translate3d(4vmax, -3vmax, 0) rotate(-8deg); }
+}
+:root[data-theme="lumen"] main { position: relative; z-index: 1; }
+:root[data-theme="lumen"] ::selection { background: var(--brand); color: var(--on-brand); }
+:root[data-theme="lumen"] ::-webkit-scrollbar-thumb { background: var(--line); border: 3px solid var(--bg); border-radius: 999px; }
+:root[data-theme="lumen"] ::-webkit-scrollbar-thumb:hover { background: var(--brand-lo); }
+
+/* ---- Top bar (the former sidebar) ----------------------------------------------------- */
+:root[data-theme="lumen"] .side {
+  flex-direction: row; align-items: center; gap: 16px; min-width: 0;
+  padding: 12px clamp(16px, 2.4vw, 40px); border-right: 0; border-bottom: 1px solid rgba(255, 255, 255, .05);
+  background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); position: relative; z-index: 30;
+}
+/* A seam of light along the bottom edge of the bar. It stays still on purpose: any movement
+   inside the blurred bar makes it redraw every frame (measured ~100 % CPU on Linux without GPU) */
+:root[data-theme="lumen"] .side::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent 5%, rgba(200, 240, 74, .55) 35%, rgba(95, 212, 255, .4) 65%, transparent 95%);
+}
+:root[data-theme="lumen"] .brand { padding: 0; flex: none; gap: 10px; font-size: 15px; letter-spacing: -.01em; }
+:root[data-theme="lumen"] .brand img { width: 30px; height: 30px; filter: drop-shadow(0 0 12px rgba(200, 240, 74, .35)); }
+:root[data-theme="lumen"] .brand > span { color: var(--ink); }
+:root[data-theme="lumen"] .brand small { color: var(--faint); font-size: 11px; font-weight: 500; }
+
+/* Navigation: one pill-shaped track. The open page shows its label; the others show theirs
+   as a small tag below the icon on hover, so nothing in the bar shifts while you move the mouse */
+:root[data-theme="lumen"] nav {
+  flex-direction: row; align-items: center; gap: 2px; padding: 4px; min-width: 0;
+  margin: 0 auto; background: rgba(255, 255, 255, .035); border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06), inset 0 1px 0 rgba(255, 255, 255, .04), 0 10px 30px -12px rgba(0, 0, 0, .8);
+}
+:root[data-theme="lumen"] .nav-plugins { position: relative; flex-direction: row; gap: 2px; margin: 0; border: 0; padding: 0; }
+:root[data-theme="lumen"] .nav-plugins::before { content: none; }
+:root[data-theme="lumen"] .nav {
+  position: relative; gap: 8px; padding: 8px 11px; border-radius: 999px; white-space: nowrap; overflow: visible;
+  font: 550 13px var(--font-body); color: var(--muted); transition: color .2s, background .25s var(--ease), box-shadow .3s var(--ease);
+}
+:root[data-theme="lumen"] .nav .ico { width: 18px; height: 18px; stroke-width: 1.8; transition: transform .35s var(--ease); }
+:root[data-theme="lumen"] .nav:hover .ico { transform: translateY(-1px) scale(1.08); }
+:root[data-theme="lumen"] .nav:not(.active) .nav-label {
+  position: absolute; top: calc(100% + 12px); left: 50%; z-index: 50; pointer-events: none;
+  padding: 5px 10px; border-radius: 8px; background: var(--raised); color: var(--ink); font-size: 12px;
+  box-shadow: inset 0 0 0 1px var(--line), 0 10px 24px rgba(0, 0, 0, .5);
+  opacity: 0; transform: translate(-50%, -4px); transition: opacity .15s, transform .2s var(--ease);
+}
+:root[data-theme="lumen"] .nav:not(.active):hover .nav-label,
+:root[data-theme="lumen"] .nav:not(.active):focus-visible .nav-label { opacity: 1; transform: translate(-50%, 0); }
+:root[data-theme="lumen"] .nav:hover { color: var(--ink); background: rgba(255, 255, 255, .06); }
+:root[data-theme="lumen"] .nav.active {
+  padding: 8px 16px 8px 12px; color: var(--on-brand); font-weight: 650;
+  background: linear-gradient(135deg, var(--brand-hi) 0%, var(--brand) 45%, var(--brand-lo) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 0 0 1px rgba(200, 240, 74, .4), 0 6px 26px -4px rgba(200, 240, 74, .6);
+}
+:root[data-theme="lumen"] .nav.active .ico { color: var(--on-brand); }
+:root[data-theme="lumen"] .nav:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+/* Tools + Settings get a small divider instead of the sidebar line */
+:root[data-theme="lumen"] .nav-settings { margin: 0 0 0 9px; }
+:root[data-theme="lumen"] .nav-settings::before { left: -6px; right: auto; top: 9px; bottom: 9px; border-top: 0; border-left: 1px solid var(--line); }
+:root[data-theme="lumen"] .nav .count {
+  position: absolute; top: 1px; right: 1px; margin: 0; min-width: 17px; height: 17px; padding: 0 5px;
+  font-size: 10px; line-height: 17px; text-align: center; background: var(--brand); color: var(--on-brand);
+  box-shadow: 0 0 12px rgba(200, 240, 74, .6);
+}
+:root[data-theme="lumen"] .nav.active .count { background: var(--on-brand); color: var(--brand); box-shadow: none; }
+
+/* Wide windows: every label sits inline (also while hovering, so it never slides over the icon) */
+@media (min-width: 1600px) {
+  :root[data-theme="lumen"] .nav:not(.active) .nav-label,
+  :root[data-theme="lumen"] .nav:not(.active):hover .nav-label,
+  :root[data-theme="lumen"] .nav:not(.active):focus-visible .nav-label {
+    position: static; padding: 0; background: none; box-shadow: none; color: inherit; font-size: 13px;
+    opacity: 1; transform: none; transition: none;
+  }
+  :root[data-theme="lumen"] .nav { padding: 8px 14px 8px 12px; }
+}
+
+/* With plugins there is one more entry: move closer together until there is plenty of room */
+@media (min-width: 1600px) and (max-width: 1800px) {
+  :root[data-theme="lumen"] nav:has(.nav-plugins:not([hidden])) .nav { gap: 6px; padding: 8px; }
+  :root[data-theme="lumen"] nav:has(.nav-plugins:not([hidden])) > .nav.active, :root[data-theme="lumen"] .nav-plugins-btn.active { padding: 8px 12px 8px 10px; }
+}
+/* Plugins: one button, the list drops down below it (a single plugin sits in the bar directly) */
+:root[data-theme="lumen"] .nav-plugins:not(.single) .nav-plugins-btn { display: flex; align-items: center; }
+:root[data-theme="lumen"] .nav-plugins .chev { display: block; flex: none; transition: transform .25s var(--ease); }
+:root[data-theme="lumen"] .nav-plugins.open .chev { transform: rotate(180deg); }
+:root[data-theme="lumen"] .nav-plugins.open .nav-plugins-btn:not(.active) { color: var(--ink); background: rgba(255, 255, 255, .06); }
+:root[data-theme="lumen"] .nav-plugins.open .nav-plugins-btn:not(.active) .nav-label { opacity: 0; }
+@media (min-width: 1600px) { :root[data-theme="lumen"] .nav-plugins.open .nav-plugins-btn:not(.active) .nav-label { opacity: 1; } }
+:root[data-theme="lumen"] .nav-plugins:not(.single) .nav-plugins-list {
+  position: absolute; top: calc(100% + 14px); left: 50%; z-index: 60; display: flex; flex-direction: column; gap: 2px;
+  min-width: 210px; max-width: 320px; max-height: calc(100vh - 110px); overflow-y: auto; padding: 8px; border-radius: 18px;
+  background: var(--raised); box-shadow: inset 0 0 0 1px var(--line), 0 24px 60px -12px rgba(0, 0, 0, .85);
+  opacity: 0; visibility: hidden; transform: translate(-50%, -6px); transition: opacity .15s, transform .2s var(--ease), visibility .15s;
+}
+:root[data-theme="lumen"] .nav-plugins.open:not(.single) .nav-plugins-list { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+:root[data-theme="lumen"] #nav-plugins:not(.single) .nav-plugin { flex: none; gap: 12px; padding: 10px 14px; border-radius: 12px; }
+:root[data-theme="lumen"] #nav-plugins:not(.single) .nav-plugin .nav-label {
+  position: static; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0; background: none; box-shadow: none;
+  color: inherit; font-size: 13px; opacity: 1; transform: none; transition: none;
+}
+
+/* Download mini progress: a slim capsule in the bar */
+:root[data-theme="lumen"] .mini {
+  margin: 0; flex: 0 1 200px; min-width: 120px; padding: 6px 12px; border-radius: 999px; box-shadow: none;
+  background: var(--raised); border: 1px solid var(--line-soft);
+}
+:root[data-theme="lumen"] .mini-title { margin-bottom: 4px; font-size: 11px; }
+
+/* Account on the right */
+:root[data-theme="lumen"] .account {
+  margin: 0; padding: 0; border-top: 0; flex: none; flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 12px;
+}
+:root[data-theme="lumen"] #acc-open {
+  margin: 0; padding: 6px 12px 6px 10px; border-radius: 999px; max-width: 220px;
+  border: 1px solid var(--line-soft); background: rgba(255, 255, 255, .03);
+  transition: background .2s, border-color .2s;
+}
+:root[data-theme="lumen"] #acc-open:hover:not(:disabled),
+:root[data-theme="lumen"] #acc-open.active { background: var(--raised); border-color: rgba(200, 240, 74, .35); }
+:root[data-theme="lumen"] #acc-name { font-size: 13px; }
+:root[data-theme="lumen"] .acc-manage { font-size: 11px; }
+:root[data-theme="lumen"] .acc-foot { order: -1; margin: 0; flex-direction: column; align-items: flex-end; gap: 0; min-height: 0; line-height: 1.35; }
+:root[data-theme="lumen"] .acc-foot .link { font-size: 11px; }
+:root[data-theme="lumen"] .app-version { margin-left: 0; }
+:root[data-theme="lumen"] .dot.on { box-shadow: 0 0 0 3px rgba(110, 227, 160, .18), 0 0 10px rgba(110, 227, 160, .8); }
+@media (max-width: 1180px) {
+  :root[data-theme="lumen"] .brand > span { display: none; }
+  :root[data-theme="lumen"] #acc-open { max-width: 150px; }
+}
+
+/* ---- Content area ---------------------------------------------------------------------- */
+:root[data-theme="lumen"] main { padding: clamp(24px, 3.4vw, 60px) clamp(20px, 3.6vw, 72px) 48px; }
+:root[data-theme="lumen"] .bar { margin-bottom: 8px; }
+/* Big, light page titles with a metal sheen and a glowing lime full stop.
+   The glow stays still on purpose: animating it repaints the whole heading every frame (high CPU) */
+:root[data-theme="lumen"] .bar h1 {
+  font-size: clamp(40px, 4.4vw, 72px); font-weight: 250; letter-spacing: -.045em; line-height: 1.02;
+  background: linear-gradient(180deg, #FFFFFF 20%, #B9BFAE 100%); -webkit-background-clip: text; background-clip: text;
+  color: transparent; -webkit-text-fill-color: transparent; padding-bottom: .06em;
+}
+:root[data-theme="lumen"] .bar h1::after {
+  content: "."; color: var(--brand); -webkit-text-fill-color: var(--brand); font-weight: 800;
+  text-shadow: 0 0 18px rgba(200, 240, 74, .7);
+}
+:root[data-theme="lumen"] .meta { color: var(--faint); }
+
+:root[data-theme="lumen"] .home-head h2,
+:root[data-theme="lumen"] h2.section {
+  display: flex; align-items: center; gap: 10px;
+  font-size: 11.5px; font-weight: 650; letter-spacing: .16em; text-transform: uppercase; color: var(--muted);
+}
+:root[data-theme="lumen"] .home-head h2::before,
+:root[data-theme="lumen"] h2.section::before {
+  content: ""; width: 16px; height: 3px; border-radius: 2px; flex: none;
+  background: linear-gradient(90deg, var(--brand), var(--cyan)); box-shadow: 0 0 10px rgba(200, 240, 74, .6);
+}
+:root[data-theme="lumen"] .link { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+:root[data-theme="lumen"] .link:hover { color: var(--brand); border-bottom-color: var(--brand); }
+
+/* Search and filters: soft capsules */
+:root[data-theme="lumen"] .tools input,
+:root[data-theme="lumen"] .tools select { border-radius: 999px; background: rgba(18, 20, 16, .8); border-color: var(--line-soft); padding-left: 14px; }
+:root[data-theme="lumen"] .tools input:focus,
+:root[data-theme="lumen"] .tools select:focus { border-color: var(--brand); outline: none; box-shadow: 0 0 0 3px rgba(200, 240, 74, .15), 0 0 24px -4px rgba(200, 240, 74, .35); }
+
+/* ---- Tiles and cards: glassy, they lift and light runs around their edge on hover ------- */
+:root[data-theme="lumen"] .tile,
+:root[data-theme="lumen"] .card {
+  position: relative; isolation: isolate;
+  border: 0; border-radius: var(--radius); overflow: hidden;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .03), transparent 50%), var(--surface);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05), 0 1px 0 rgba(255, 255, 255, .02);
+  transition: transform .45s var(--ease), box-shadow .45s var(--ease), background .25s;
+}
+:root[data-theme="lumen"] .tile::before,
+:root[data-theme="lumen"] .card::before {
+  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; padding: 1.5px;
+  background: conic-gradient(from var(--lumen-angle), transparent 0 52%, rgba(200, 240, 74, .95) 66%, rgba(95, 212, 255, .85) 78%, transparent 90%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  opacity: 0; transition: opacity .35s;
+}
+:root[data-theme="lumen"] .tile:hover::before,
+:root[data-theme="lumen"] .card:hover::before { opacity: 1; animation: lumen-orbit 2.8s linear infinite; }
+@keyframes lumen-orbit { to { --lumen-angle: 360deg; } }
+:root[data-theme="lumen"] .tile:hover,
+:root[data-theme="lumen"] .card:hover,
+:root[data-theme="lumen"] button.tile:hover {
+  transform: translateY(-6px); background: linear-gradient(180deg, rgba(200, 240, 74, .05), transparent 50%), var(--raised);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06), 0 28px 50px -20px rgba(0, 0, 0, .9), 0 18px 60px -30px rgba(200, 240, 74, .45);
+}
+:root[data-theme="lumen"] .tile .img,
+:root[data-theme="lumen"] .card .img { position: relative; border-radius: 0; }
+/* A sheen sweeps over the picture when you point at it */
+:root[data-theme="lumen"] .tile .img::after,
+:root[data-theme="lumen"] .card .img::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, .16) 48%, transparent 60%) no-repeat;
+  background-size: 250% 100%; background-position: 150% 0;
+}
+:root[data-theme="lumen"] .tile:hover .img::after,
+:root[data-theme="lumen"] .card:hover .img::after { background-position: -50% 0; transition: background-position 1s var(--ease); }
+:root[data-theme="lumen"] .tile .img img,
+:root[data-theme="lumen"] .card .img img { transition: transform .9s var(--ease), filter .4s; filter: saturate(.9) brightness(.94); }
+:root[data-theme="lumen"] .tile:hover .img img,
+:root[data-theme="lumen"] .card:hover .img img { transform: scale(1.08); filter: saturate(1.12) brightness(1.04); }
+:root[data-theme="lumen"] .tile-body { padding: 13px 15px 14px; }
+:root[data-theme="lumen"] .tile-title,
+:root[data-theme="lumen"] .card .title { font-size: 14.5px; letter-spacing: -.01em; }
+:root[data-theme="lumen"] .tile-foot strong { color: var(--brand); font-weight: 600; }
+:root[data-theme="lumen"] .home-empty { border: 0; border-radius: var(--radius); }
+
+/* Cards rise into view as you scroll (needs scroll-driven animations; otherwise they just show) */
+@supports (animation-timeline: view()) {
+  :root[data-theme="lumen"] .grid > .card {
+    animation: lumen-rise linear both; animation-timeline: view(); animation-range: entry 0% entry 40%;
+  }
+}
+@keyframes lumen-rise { from { opacity: 0; translate: 0 40px; scale: .94; } }
+
+/* Side boxes on the home page */
+:root[data-theme="lumen"] .status-box {
+  border: 0; border-radius: var(--radius);
+  background: linear-gradient(160deg, rgba(200, 240, 74, .05), transparent 35%), linear-gradient(180deg, rgba(255, 255, 255, .03), transparent 40%), var(--surface);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05);
+}
+
+/* ---- Buttons ---------------------------------------------------------------------------- */
+:root[data-theme="lumen"] .btn { border-radius: 999px; padding: 7px 17px; font-weight: 650; transition: background .2s, box-shadow .3s var(--ease), transform .2s var(--ease); }
+:root[data-theme="lumen"] .btn:not(.ghost):not(.danger) {
+  background: linear-gradient(135deg, var(--brand-hi), var(--brand) 50%, var(--brand-lo)); border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5);
+}
+:root[data-theme="lumen"] .btn.small { padding: 5px 14px; }
+:root[data-theme="lumen"] .btn.big { padding: 12px 26px; }
+:root[data-theme="lumen"] .btn:not(.ghost):not(.danger):not(:disabled):hover {
+  background: linear-gradient(135deg, #EAFF9A, var(--brand-hi) 50%, var(--brand)); transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 8px 28px -8px rgba(200, 240, 74, .75);
+}
+:root[data-theme="lumen"] .btn:active:not(:disabled) { transform: translateY(0) scale(.98); }
+:root[data-theme="lumen"] .btn.ghost { background: rgba(255, 255, 255, .045); border-color: var(--line); color: var(--ink); }
+:root[data-theme="lumen"] .btn.ghost:hover:not(:disabled) { background: rgba(255, 255, 255, .08); border-color: var(--muted); }
+:root[data-theme="lumen"] .btn.danger { background: transparent; color: var(--danger); border-color: rgba(255, 123, 107, .35); }
+:root[data-theme="lumen"] .btn.danger:hover:not(:disabled) { background: rgba(255, 123, 107, .1); border-color: var(--danger); }
+
+/* ---- Settings, lists, dialogs ---------------------------------------------------------- */
+:root[data-theme="lumen"] .setting {
+  border: 0; border-radius: 14px; background: rgba(18, 20, 16, .78);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .045); transition: box-shadow .3s var(--ease), background .2s;
+}
+:root[data-theme="lumen"] .setting:hover { background: rgba(26, 29, 23, .9); box-shadow: inset 2px 0 0 var(--brand), inset 0 0 0 1px rgba(255, 255, 255, .06); }
+:root[data-theme="lumen"] .setting code { border-radius: 8px; }
+:root[data-theme="lumen"] .settings-tabs { gap: 6px; }
+:root[data-theme="lumen"] .settings-tabs .tab + .tab { border-left: 1px solid var(--line); }
+:root[data-theme="lumen"] .settings-tabs .tab.active { border-color: var(--brand); }
+:root[data-theme="lumen"] :is(.theme-tile, .design-card) { border: 0; border-radius: 14px; background: rgba(18, 20, 16, .78); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .045); }
+:root[data-theme="lumen"] .theme-tile.active { box-shadow: inset 0 0 0 1px var(--brand), 0 0 22px -8px rgba(200, 240, 74, .55); }
+:root[data-theme="lumen"] .theme-mini { border-radius: 9px; }
+:root[data-theme="lumen"] .switch span { border-radius: 999px; transition: background .25s, box-shadow .3s; }
+:root[data-theme="lumen"] .switch span::before { border-radius: 50%; }
+:root[data-theme="lumen"] .switch input:checked + span { box-shadow: 0 0 16px -2px rgba(200, 240, 74, .6); }
+:root[data-theme="lumen"] .row,
+:root[data-theme="lumen"] .job { border-radius: 14px; }
+:root[data-theme="lumen"] .track { border-radius: 999px; overflow: hidden; }
+:root[data-theme="lumen"] .fill {
+  border-radius: 999px; box-shadow: 0 0 12px rgba(200, 240, 74, .55);
+  background: linear-gradient(90deg, var(--brand-lo), var(--brand), var(--brand-hi), var(--brand)) 0 0 / 200% 100%;
+  animation: lumen-flow 2.4s linear infinite;
+}
+@keyframes lumen-flow { to { background-position: -200% 0; } }
+:root[data-theme="lumen"] .badge,
+:root[data-theme="lumen"] .chip,
+:root[data-theme="lumen"] .tab { border-radius: 999px; }
+:root[data-theme="lumen"] .overlay { background: rgba(5, 6, 4, .66); backdrop-filter: blur(10px) saturate(1.2); }
+:root[data-theme="lumen"] .panel {
+  border-radius: 24px; border-color: rgba(255, 255, 255, .08);
+  background: linear-gradient(170deg, rgba(200, 240, 74, .05), transparent 30%), var(--surface);
+  box-shadow: 0 40px 120px -30px rgba(0, 0, 0, .95), 0 0 80px -40px rgba(200, 240, 74, .35), inset 0 1px 0 rgba(255, 255, 255, .05);
+  animation: lumen-pop .4s var(--ease);
+}
+@keyframes lumen-pop { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+:root[data-theme="lumen"] .toast { border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line), 0 16px 40px rgba(0, 0, 0, .55); }
+:root[data-theme="lumen"] .more-menu { border-radius: 14px; }
+
+/* ---- Home page: big "Continue" title image ------------------------------------------- */
+:root[data-theme="lumen"] .hero {
+  display: block; position: relative; isolation: isolate; flex: none; height: clamp(240px, 40vh, 460px); border-radius: 28px; overflow: hidden;
+  background: radial-gradient(120% 140% at 0% 0%, #2A3A12 0%, transparent 55%), radial-gradient(120% 140% at 100% 100%, #122436 0%, transparent 55%), var(--surface);
+  box-shadow: 0 40px 80px -40px rgba(0, 0, 0, .9), 0 30px 90px -50px rgba(200, 240, 74, .4);
+}
+/* The picture drifts slowly, like a camera move */
+:root[data-theme="lumen"] .hero > img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%;
+  animation: lumen-camera 34s ease-in-out infinite alternate;
+}
+@keyframes lumen-camera {
+  from { transform: scale(1.04) translate3d(0, 0, 0); }
+  to   { transform: scale(1.14) translate3d(-2.2%, -1.6%, 0); }
+}
+:root[data-theme="lumen"] .hero::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background:
+    radial-gradient(60% 90% at 0% 100%, rgba(200, 240, 74, .18), transparent 60%),
+    linear-gradient(90deg, rgba(9, 10, 8, .95) 0%, rgba(9, 10, 8, .6) 40%, rgba(9, 10, 8, 0) 75%),
+    linear-gradient(0deg, rgba(9, 10, 8, .8) 0%, rgba(9, 10, 8, 0) 55%),
+    var(--grain);
+}
+/* Light runs slowly around the frame of the title image */
+:root[data-theme="lumen"] .hero::before {
+  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; border-radius: inherit; padding: 1.5px;
+  background: conic-gradient(from var(--lumen-angle), rgba(255, 255, 255, .06) 0 40%, rgba(200, 240, 74, .9) 55%, rgba(95, 212, 255, .7) 65%, rgba(255, 255, 255, .06) 80%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: lumen-orbit 9s linear infinite;
+}
+:root[data-theme="lumen"] .hero-body {
+  position: absolute; left: clamp(24px, 3.6vw, 56px); bottom: clamp(22px, 4vh, 48px); right: 28%;
+  z-index: 2; display: flex; flex-direction: column; gap: 10px;
+}
+:root[data-theme="lumen"] .hero-kicker {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 8px;
+  padding: 5px 12px 5px 10px; border-radius: 999px; background: rgba(200, 240, 74, .12); color: var(--brand);
+  box-shadow: inset 0 0 0 1px rgba(200, 240, 74, .3); backdrop-filter: blur(8px);
+  font-size: 11px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase;
+}
+:root[data-theme="lumen"] .hero-kicker::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--brand);
+  box-shadow: 0 0 10px var(--brand); animation: lumen-glowdot 2s ease-in-out infinite;
+}
+/* only opacity moves: an animated shadow would repaint the frosted label every frame */
+@keyframes lumen-glowdot { 50% { opacity: .35; } }
+:root[data-theme="lumen"] .hero-title {
+  margin: 0; font: 250 clamp(36px, 4.8vw, 80px)/1 var(--font-display); letter-spacing: -.05em; color: #fff;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-bottom: .06em;
+  text-shadow: 0 2px 30px rgba(0, 0, 0, .5);
+}
+:root[data-theme="lumen"] .hero-row { display: flex; align-items: center; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+:root[data-theme="lumen"] .hero-row .btn { padding: 12px 32px; font-size: 14px; }
+:root[data-theme="lumen"] .hero-row .btn:not(.ghost):not(.danger) { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 10px 40px -8px rgba(200, 240, 74, .7); }
+:root[data-theme="lumen"] .hero-sub { color: rgba(255, 255, 255, .72); font-size: 13px; }
+
+/* With the title image not everything fits the window: tiles keep their height, the page scrolls */
+:root[data-theme="lumen"] .home { min-height: 0; }
+:root[data-theme="lumen"] .home-main { gap: clamp(20px, 3.4vh, 40px); }
+:root[data-theme="lumen"] .home-main > section:not(.hero) { flex: none; }
+:root[data-theme="lumen"] #home-free,
+:root[data-theme="lumen"] .home-main > section > .tiles { flex: none; }
+:root[data-theme="lumen"] #home-free > * { flex: 1 1 0; min-width: 0; }
+:root[data-theme="lumen"] .home .tile .img,
+:root[data-theme="lumen"] .home .tile.free .img { flex: none; height: clamp(140px, 18vh, 210px); }
+
+/* ---- Placeholder art (engines without a picture) ------------------------------------- */
+:root[data-theme="lumen"] .card .img:has(.engine-art),
+:root[data-theme="lumen"] .tile .img:has(.engine-art),
+:root[data-theme="lumen"] .status-art:has(.engine-art) {
+  background:
+    radial-gradient(120% 90% at 20% 0%, rgba(200, 240, 74, .24) 0%, transparent 55%),
+    radial-gradient(100% 90% at 100% 100%, rgba(70, 120, 255, .2) 0%, transparent 60%),
+    var(--grain),
+    #141810;
+}
+:root[data-theme="lumen"] .engine-art { font-weight: 250; letter-spacing: -.045em; text-shadow: 0 0 30px rgba(200, 240, 74, .25); }
+:root[data-theme="lumen"] .engine-art small { font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--brand); }
+
+/* ---- Calm mode: no movement for people who switched it off in Windows -------------------- */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="lumen"] *,
+  :root[data-theme="lumen"] *::before,
+  :root[data-theme="lumen"] *::after { animation: none !important; transition: none !important; }
+  :root[data-theme="lumen"] .tile:hover,
+  :root[data-theme="lumen"] .card:hover { transform: none; }
+}

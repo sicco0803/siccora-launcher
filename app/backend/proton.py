@@ -117,6 +117,12 @@ def find():
         if real not in seen and os.path.isfile(real) and _plausible(real):
             seen.add(real)
             found.append({"id": real, "name": os.path.basename(os.path.dirname(real)), "kind": "proton", "path": real})
+    from . import proton_ge  # selbst geladenes Proton-GE (Einstellungen -> "Proton-GE herunterladen")
+    for own in proton_ge.installed():
+        real = own["path"]
+        if real not in seen and _plausible(real):
+            seen.add(real)
+            found.append({"id": real, "name": f"{own['version']} (Launcher)", "kind": "proton", "path": real})
     wine = shutil.which("wine")
     if wine:
         found.append({"id": os.path.realpath(wine), "name": "Wine (System)", "kind": "wine", "path": os.path.realpath(wine)})
@@ -151,3 +157,45 @@ def launch_args(app, runner):
         **anticheat_runtimes(),  # EasyAntiCheat/BattlEye, falls in Steam installiert
     }
     return ["--no-wine", "--wrapper", f"{shlex.quote(runner['path'])} run"], env
+
+
+# --- Windows-Programme direkt starten (DevKits & Tools) ----------------------------------------
+# DevKits brauchen keine Epic-Anmeldung beim Start: das Programm laeuft direkt ueber Proton/Wine,
+# mit denselben Startparametern wie unter Windows. Eigener Prefix je DevKit (wie bei Spielen).
+
+PREREQ_DONE = ".siccora-prereq-done"
+
+
+def _compat_env(prefix):
+    roots = _steam_roots()
+    return {
+        "STEAM_COMPAT_DATA_PATH": prefix,
+        "STEAM_COMPAT_CLIENT_INSTALL_PATH": roots[0] if roots else prefix,
+        "SteamAppId": "0", "SteamGameId": "0",
+    }
+
+
+def command(runner, prefix, exe, args):
+    """(Befehlsliste, Umgebungsvariablen) fuer ein Windows-Programm im gegebenen Prefix."""
+    os.makedirs(prefix, exist_ok=True)
+    if runner["kind"] == "wine":
+        return [runner["path"], exe] + list(args), {"WINEPREFIX": prefix}
+    return [runner["path"], "run", exe] + list(args), _compat_env(prefix)
+
+
+def split_params(params):
+    """Startparameter (eine Windows-Befehlszeile) in einzelne Argumente."""
+    try:
+        return shlex.split(params or "")
+    except ValueError:
+        return (params or "").split()
+
+
+def prereq_installer(install_path):
+    """Epics Voraussetzungen-Paket, das jede Engine/jedes DevKit mitbringt (Visual C++, DirectX-Teile)."""
+    for rel in (("Engine", "Extras", "Redist", "en-us", "UEPrereqSetup_x64.exe"),
+                ("Engine", "Extras", "Redist", "en-us", "UE4PrereqSetup_x64.exe")):
+        path = os.path.join(install_path, *rel)
+        if os.path.isfile(path):
+            return path
+    return None

@@ -56,8 +56,18 @@ Developed and maintained by Mike Rieckhoff ([@sicco0803](https://github.com/sicc
   providers
 - **Launcher updates** from GitHub releases, with patch notes shown before
   updating; only signed setups with a matching checksum are installed
-- **Designs:** Siccora (default), Modern, Cinematic, Light and Sand; Cinematic
-  can keep the side menu always expanded
+- **Designs:** Siccora Ember (default), Siccora Classic, Modern, ModernGrey,
+  Lumen, Cinematic, Light and Sand. More designs can be installed from the
+  catalog (Settings → Appearance → Discover) or from a file. Make your own in the
+  [design tool](https://launcher.siccora.com/designer/) or by hand, see the
+  [design guide](docs/DESIGNS.md)
+- **Plugins (experimental, off by default):** Nitrado game servers, Map Doctor
+  for ARK maps and mods, Image Resizer and Music, installed from the
+  [catalog](https://github.com/sicco0803/siccora-plugins). Every plugin runs
+  isolated and may only do what you allow when installing it. Write your own
+  with the [plugin guide](docs/PLUGINS.md) and the folder `plugin-template`
+- **Epic's new launcher:** installations made with it are recognised (its data is
+  only read, never changed)
 - English, German, French, Spanish, Italian, Polish, Portuguese, Dutch; settings,
   download speed limit
 - ~200 MB RAM, 0 % CPU when idle
@@ -82,14 +92,17 @@ Windows SmartScreen may still warn while a new release builds up reputation
 ### Linux
 
 Download `SiccoraLauncher-<version>-x86_64.AppImage`, make it executable and
-start it (tested on Ubuntu and Linux Mint). It needs WebKitGTK 4.1, which most
-desktops already have (Ubuntu/Mint: `sudo apt install gir1.2-webkit2-4.1`).
+start it (tested on Ubuntu, Linux Mint and CachyOS). It needs WebKitGTK 4.1, which
+most desktops already have (Ubuntu/Mint: `sudo apt install gir1.2-webkit2-4.1`).
+If it is missing, the launcher shows the command for your distribution.
 
 - **Unreal Engine for Linux:** Epic offers it only on its Linux download page.
   The launcher opens that page signed in, then downloads, sets up and cleans up
   automatically; engines can be launched, moved and uninstalled
-- **Fab library, store and UE projects** work just like on Windows. DevKits are
-  Windows-only
+- **Fab library, store and UE projects** work just like on Windows
+- **DevKits** can be installed, verified and moved, and their options chosen, just
+  like on Windows. Epic ships them only for Windows; starting them through Proton
+  or Wine is experimental
 - **Games (experimental):** Epic ships games only for Windows; on Linux they run
   through Proton (Steam's Proton or Proton-GE) or Wine, which the launcher finds
   by itself. Each game gets its own prefix. If Steam's EasyAntiCheat and
@@ -142,10 +155,22 @@ app/
     tray.py            icon in the notification area
     autostart.py       start with Windows
     settings.py        settings
+    egl_v2.py          reads installations of Epic's new launcher
+    engine_plugin.py   Unreal Engine's Fab plugin
+    themes.py          designs; design_catalog.py: designs from the catalog
+    plugins.py         plugins: install, permissions, storage
+    plugin_server.py   serves plugins on their own local address, isolated
+    plugin_catalog.py  signed plugin and design catalog
+    plugin_*.py        content check, files, native parts, keys, blocklist
+    proton_ge.py       Proton-GE download (Linux)
     i18n.py            translations (backend)
-  ui/                  user interface (HTML/CSS/JS, i18n.js)
+  ui/                  user interface (HTML/CSS/JS, i18n.js), designs in themes/
+  plugin_sdk/          interface plugins use to talk to the launcher
   dev_server.py        browser preview (development only, localhost only)
 packaging/             PyInstaller specs, Inno Setup script, build scripts (Windows, Linux)
+docs/                  guides for designs and plugins
+plugin-template/       starting point for your own plugin
+plugin-blocklist.json  plugins and designs the launcher must not run (read by every launcher)
 spike/                 feasibility test + Python environment
 ```
 

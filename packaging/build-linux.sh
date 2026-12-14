@@ -14,8 +14,37 @@ TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/1.9.0/appim
 TOOL_SHA256="${APPIMAGETOOL_SHA256:-46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1}"
 TOOL="build/appimagetool-x86_64.AppImage"
 
+# Bauumgebung muss den festgeschriebenen Versionen entsprechen. Ein Paket mit neuerem PyGObject (>= 3.51) startet auf
+# Mint/aelterem Ubuntu nicht: es verlangt libgirepository-2.0 (so passiert am 12.12.2026)
+"$PY" - packaging/requirements-linux.txt <<'EOF'
+import sys
+from importlib.metadata import PackageNotFoundError, version
+wrong = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    name, _, want = line.strip().partition("==")
+    if want and not name.startswith("#"):
+        try:
+            got = version(name)
+        except PackageNotFoundError:
+            got = "fehlt"
+        if got != want:
+            wrong.append(f"  {name}: erwartet {want}, installiert {got}")
+if wrong:
+    sys.exit("Bauumgebung weicht von packaging/requirements-linux.txt ab:\n" + "\n".join(wrong))
+EOF
+
 echo "Baue Siccora Launcher ${VERSION} fuer Linux ..."
 "$PY" -m PyInstaller packaging/siccora-linux.spec --noconfirm --clean --distpath dist --workpath build
+
+# Kein Teil darf eine neuere glibc verlangen als die des aeltesten unterstuetzten Systems (Ubuntu 22.04 / Mint 21)
+MAX_GLIBC="2.35"
+NEED="$(find dist/SiccoraLauncher -type f \( -name '*.so*' -o -name SiccoraLauncher \) -exec objdump -T {} + 2>/dev/null |
+    grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)"
+if [ -z "$NEED" ] || [ "$(printf '%s\n%s\n' "$NEED" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
+    echo "Abbruch: Das Paket verlangt glibc '${NEED}', erlaubt ist hoechstens ${MAX_GLIBC}. Auf Ubuntu 22.04 bauen." >&2
+    exit 1
+fi
+echo "glibc: hoechstens ${NEED} noetig"
 
 APPDIR="build/AppDir"
 rm -rf "$APPDIR"
@@ -35,17 +64,9 @@ Terminal=false
 EOF
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
-# Startpunkt im AppImage. GTK und WebKitGTK kommen vom System - fehlen sie, klar sagen, was zu tun ist.
+# Startpunkt im AppImage. Ob GTK/WebKitGTK vorhanden sind, prueft der Launcher selbst beim Start
+# (backend/linux_check.py: Hinweisfenster mit dem passenden Befehl fuer die jeweilige Distribution).
 HERE="$(dirname "$(readlink -f "$0")")"
-found=""
-for d in /usr/lib/x86_64-linux-gnu/girepository-1.0 /usr/lib64/girepository-1.0 /usr/lib/girepository-1.0; do
-    [ -f "$d/WebKit2-4.1.typelib" ] && found=1
-done
-if [ -z "$found" ]; then
-    MSG="Siccora Launcher needs WebKitGTK 4.1. Please install it, e.g. on Ubuntu/Mint:\n\nsudo apt install gir1.2-webkit2-4.1"
-    if command -v zenity >/dev/null 2>&1; then zenity --error --no-wrap --text="$MSG"; else printf "%b\n" "$MSG" >&2; fi
-    exit 1
-fi
 exec "$HERE/usr/lib/siccora-launcher/SiccoraLauncher" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"

@@ -6,6 +6,7 @@ gespeichert wird - Unsinniges (z. B. ein nicht vorhandener Ordner) wird abgelehn
 import configparser
 import os
 
+from . import bridge_guard
 from .epic import DATA_DIR, legendary_dir, read_json, write_json
 from .i18n import LANGUAGES, tr
 
@@ -24,7 +25,6 @@ def _legendary_workers():
         return 16
 
 
-THEMES = ("siccora", "modern", "cinematic", "light", "sand")  # siccora = Standard
 
 DEFAULTS = {
     "language": None,          # None = beim ersten Start die Windows-Sprache
@@ -38,9 +38,12 @@ DEFAULTS = {
     "closeToTray": False,      # X versteckt nur das Fenster, der Launcher laeuft im Infobereich weiter
     "verifyAfter": True,       # Nachkontrolle nach Installation/Update wie beim Epic Launcher
     "gameRunner": None,        # nur Linux: Proton/Wine fuer Spiele (Pfad, wie proton.find() ihn liefert)
+    "toolRunner": None,        # nur Linux: Proton/Wine fuer DevKits & Tools (leer = wie bei Spielen)
     "engineDir": None,         # nur Linux: Ziel fuer Engines aus dem Launcher-Download (None = Installationsordner bzw. ~/UnrealEngine)
-    "theme": "siccora",        # Design der Oberflaeche (THEMES)
+    "theme": "ember",          # Design der Oberflaeche (Standard seit 06.12.2026: Siccora Ember) (Datei ui/themes/<id>.css, siehe themes.py)
     "menuExpanded": False,     # Design "cinematic": Menue immer ausgeklappt statt nur beim Darueberfahren
+    "pluginsEnabled": False,   # Plugin-System (experimentell) - aus: es wird nichts davon geladen
+    "pluginDevMode": False,    # ungepackte Plugins aus einem Ordner laden (fuer Plugin-Entwickler)
 }
 
 
@@ -89,8 +92,11 @@ def save(changes):
         if key == "language":
             if value not in LANGUAGES:
                 return {"error": tr("Unbekannte Sprache.")}
-        elif key in ("showGames", "useEpicVault", "keepAssets", "closeToTray", "verifyAfter", "menuExpanded"):
+        elif key in ("showGames", "useEpicVault", "keepAssets", "closeToTray", "verifyAfter", "menuExpanded",
+                     "pluginsEnabled", "pluginDevMode"):
             value = bool(value)
+            if key in ("pluginsEnabled", "pluginDevMode") and not bridge_guard.plugins_supported():
+                value = False  # Linux ohne aktiven Bruecken-Schutz: Plugins bleiben aus (siehe bridge_guard)
         elif key in ("installDir", "vaultDir", "engineDir"):
             if value is None:  # zuruecksetzen auf Standard
                 value = DEFAULTS[key]
@@ -107,9 +113,10 @@ def save(changes):
                 return {"error": tr("Ungültiges Tempolimit.")}
             value = int(value)
         elif key == "theme":
-            if value not in THEMES:
+            from . import themes
+            if value not in themes.ids():  # nur Designs, die als Datei im Programmordner liegen
                 return {"error": tr("Unbekanntes Design.")}
-        elif key == "gameRunner":
+        elif key in ("gameRunner", "toolRunner"):
             from . import proton
             if value is not None and proton.get(value) is None:  # nur, was der Launcher selbst gefunden hat
                 return {"error": tr("Diese Proton- oder Wine-Version wurde nicht gefunden.")}

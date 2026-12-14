@@ -11,10 +11,11 @@ APP = os.path.join(HERE, "..", "app")
 a = Analysis(
     [os.path.join(APP, "entry.py")],
     pathex=[APP],
-    datas=[(os.path.join(APP, "ui"), "ui")],
+    datas=[(os.path.join(APP, "ui"), "ui"), (os.path.join(APP, "plugin_sdk"), "plugin_sdk")],
     # Legendary und unsere Hintergrund-Module werden teils erst zur Laufzeit geladen
     hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main"],
-    excludes=["_wmi", "tkinter", "PIL", "PyInstaller", "setuptools", "pkg_resources"],
+    # Pillow gehoert seit den Plugins dazu (Bilder verkleinern, backend/image_ops.py), nur ohne das grosse AVIF
+    excludes=["_wmi", "tkinter", "PIL._avif", "PIL.AvifImagePlugin", "PyInstaller", "setuptools", "pkg_resources"],
     noarchive=False,
 )
 

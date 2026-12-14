@@ -1,0 +1,70 @@
+/* @design
+   name:    ModernGrey
+   base:    modern
+   light:   no
+   order:   10
+   extras:  hero
+*/
+/* Modern: neutral dark grey with a warm glow, notched corners and a title image.
+   Every rule here starts with :root[data-theme="..."] so it only applies to this design.
+   Guide: DESIGNS.md */
+
+:root[data-theme="moderngrey"] {
+  --bg: #363535;
+  --surface: #292828;
+  --raised: #1F232B;
+  --line: #2E333E;
+  --line-soft: #22262F;
+  --ink: #ECEEF2;
+  --muted: #A3AAB7;
+  --faint: #7E8693;
+  --brand: #E8A030;
+  --amber: #F2B858;
+  --on-brand: #1A1206;
+  --ok: #5FC48A;
+  --warn: #F2B858;
+}
+:root[data-theme="moderngrey"] body { grid-template-columns: 194px minmax(0, 1fr); }
+:root[data-theme="moderngrey"] .side { background: #292828; border-right-color: #f75b00; }
+:root[data-theme="moderngrey"] :is(.nav.active, .nav:not(.active):hover) { background: linear-gradient(135deg, #1F232B, #753900); }
+:root[data-theme="moderngrey"] #acc-name { font-weight: 400; }
+:root[data-theme="moderngrey"] .bar h1 { font-size: 33px; }
+
+/* Cards and boxes: corners curved inwards, warm glow */
+:root[data-theme="moderngrey"] .tile,
+:root[data-theme="moderngrey"] .card,
+:root[data-theme="moderngrey"] .design-card,
+:root[data-theme="moderngrey"] .status-box,
+:root[data-theme="moderngrey"] .home-empty,
+:root[data-theme="moderngrey"] .tool-card { border-radius: 10px; corner-shape: scoop; box-shadow: 0 0 22px rgba(232, 160, 48, .45);
+  transition: border-color .2s, background-color .2s, box-shadow .2s, transform .2s; }
+:root[data-theme="moderngrey"] :is(.tile, .card) { border-color: #9c3a02; }
+:root[data-theme="moderngrey"] :is(.tile, .card, .design-card) { overflow: hidden; }
+:root[data-theme="moderngrey"] :is(.tile, .card):hover { border-color: #f75b00; }
+
+/* Home page: big "Continue" title image */
+:root[data-theme="moderngrey"] .hero {
+  display: block; position: relative; flex: none; height: clamp(190px, 30vh, 340px); border-radius: 10px; corner-shape: scoop; overflow: hidden;
+  background: radial-gradient(120% 140% at 15% 0%, #3A2C5E 0%, transparent 55%), radial-gradient(120% 140% at 100% 100%, #5A3A12 0%, transparent 55%), #15151D;
+}
+:root[data-theme="moderngrey"] .hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%;
+  transition: transform 1.2s var(--ease); }
+:root[data-theme="moderngrey"] .hero:hover > img { transform: scale(1.03); }
+:root[data-theme="moderngrey"] .hero::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(9, 9, 12, .92) 0%, rgba(9, 9, 12, .55) 40%, rgba(9, 9, 12, 0) 75%),
+              linear-gradient(0deg, rgba(9, 9, 12, .7) 0%, rgba(9, 9, 12, 0) 45%); }
+:root[data-theme="moderngrey"] .hero-body { position: absolute; left: clamp(20px, 3vw, 40px); bottom: clamp(18px, 3vh, 34px); right: 30%;
+  z-index: 1; display: flex; flex-direction: column; gap: 6px; }
+:root[data-theme="moderngrey"] .hero-kicker { color: var(--brand); font-size: 12px; font-weight: 700;  }
+:root[data-theme="moderngrey"] .hero-title { margin: 0; font: 800 clamp(26px, 3.2vw, 44px)/1.05 var(--font-display); color: #fff;
+  text-shadow: 0 2px 20px rgba(0, 0, 0, .5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme="moderngrey"] .hero-row { display: flex; align-items: center; gap: 14px; margin-top: 8px; flex-wrap: wrap; }
+:root[data-theme="moderngrey"] .hero-row .btn { padding: 10px 26px; font-size: 14px; border-radius: 9px; }
+:root[data-theme="moderngrey"] .hero-sub { color: rgba(255, 255, 255, .75); font-size: 13px; }
+:root[data-theme="moderngrey"] .home-main { gap: clamp(14px, 2.4vh, 28px); }
+/* With the title image not everything fits the window height: tiles keep their image height, the page scrolls */
+:root[data-theme="moderngrey"] .home { min-height: 0; }
+:root[data-theme="moderngrey"] .home-main > section:not(.hero) { flex: none; }
+:root[data-theme="moderngrey"] :is(#home-free, .home-main > section > .tiles) { flex: none; }
+:root[data-theme="moderngrey"] #home-free > * { flex: 1 1 0; min-width: 0; }
+:root[data-theme="moderngrey"] .home .tile .img, :root[data-theme="moderngrey"] .home .tile.free .img { flex: none; height: clamp(130px, 17vh, 190px); }

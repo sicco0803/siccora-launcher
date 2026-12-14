@@ -18,7 +18,7 @@ function thumb(url, width = 336) {
   return url;
 }
 
-const state = { openLogs: new Set(), logs: {}, openRepair: new Set(), repair: {}, fabTab: 'library', local: null, view: 'home', library: null, fab: null, projects: null, thumbs: {}, fabProject: null, shown: 0, list: [] };
+const state = { openLogs: new Set(), logs: {}, openRepair: new Set(), repair: {}, fabTab: 'library', settingsTab: 'general', settingsAdv: false, pluginPane: 'installed', catalog: null, designPane: 'installed', designs: null, designShots: {}, local: null, view: 'home', library: null, fab: null, projects: null, thumbs: {}, fabProject: null, shown: 0, list: [] };
 let api;
 
 // Deutsche Texte sind die Uebersetzungs-Schluessel (siehe i18n.js)
@@ -27,8 +27,113 @@ const FAB_ACTION = { ASSET_PACK: 'Zum Projekt', CODE_PLUGIN: 'In Engine', COMPLE
 const STATUS = { queued: 'Wartet', running: 'Läuft', paused: 'Pausiert', done: 'Fertig', failed: 'Fehler', cancelled: 'Abgebrochen' };
 const OPEN = ['queued', 'running', 'paused'];
 let jobs = [];
-// Designs der Oberflaeche (siehe themes.css) - der erste ist der Standard
-const THEMES = [['siccora', 'Siccora (Standard)'], ['modern', 'Modern'], ['cinematic', 'Cinematic'], ['light', 'Hell'], ['sand', 'Sand']];
+// Designs kommen aus ui/themes/*.css (vom Backend gelesen, siehe ui/themes/DESIGNS.md)
+// state.themes bleibt erhalten, auch wenn state.settings nach dem Speichern geleert wird
+const themeList = () => state.themes || (state.settings && state.settings.themes) || [{ id: 'siccora', name: 'Siccora (default)', names: {}, base: 'siccora', light: false, extras: [] }];
+// Anzeigename in der aktuellen Sprache (name-xx im Infoblock), sonst der englische name
+const themeName = (x) => (x.names && x.names[LANG]) || x.name;
+const themeInfo = (id) => themeList().find((x) => x.id === id) || themeList().find((x) => x.id === 'ember') || themeList().find((x) => x.id === 'siccora') || themeList()[0];
+const themeHas = (extra) => (themeInfo(document.documentElement.dataset.theme).extras || []).includes(extra);
+
+// Farben eines Designs fuer die Vorschau-Kacheln in den Einstellungen: aus den geladenen
+// Stylesheets (Grundwerte :root, dann die Regel des Designs), bei eigenen Designs aus deren CSS
+const PREVIEW_VARS = ['--bg', '--surface', '--raised', '--line', '--ink', '--muted', '--brand'];
+const safeColor = (v) => /^[#\w(),.%\s-]{1,60}$/.test(v) ? v : '';
+function themeColors(x) {
+  const out = {};
+  const sels = [':root', x.base === 'modern' ? ':root[data-theme-base="modern"]' : '', `:root[data-theme="${x.id}"]`];
+  for (const sel of sels) {
+    if (!sel) continue;
+    for (const sheet of document.styleSheets) {
+      let rules;
+      try { rules = sheet.cssRules; } catch { continue; }
+      for (const r of rules) {
+        if (r.selectorText !== sel) continue;
+        for (const k of PREVIEW_VARS) { const v = safeColor(r.style.getPropertyValue(k).trim()); if (v) out[k] = v; }
+      }
+    }
+  }
+  if (x.user && userCss[x.id]) {
+    for (const k of PREVIEW_VARS) {
+      const m = userCss[x.id].match(new RegExp(`${k}\\s*:\\s*([^;}]+)`));
+      const v = m && safeColor(m[1].trim());
+      if (v) out[k] = v;
+    }
+  }
+  return out;
+}
+const themeStyle = (x) => Object.entries(themeColors(x)).map(([k, val]) => `--p${k.slice(2)}:${val}`).join(';');
+
+// Kacheln eigener Designs: deren Farben stehen nur in ihrer CSS-Datei, also fuer die Auswahl einmal nachladen
+function loadTileColors() {
+  for (const x of themeList()) {
+    if (!x.user || x.catalog || x.id in userCss) continue;
+    call('theme_css', x.id).then((r) => {
+      if (!(x.id in userCss)) userCss[x.id] = shapeFallback(r.css || '');
+      document.querySelector(`[data-theme-pick="${CSS.escape(x.id)}"]`)?.setAttribute('style', themeStyle(x));
+    }, () => {});  // fehlerhafte Datei: Meldung kommt beim Auswaehlen
+  }
+}
+
+// Alle Design-Dateien laden (jede wirkt nur bei ihrem data-theme) - so wechselt das Design sofort
+function loadThemeFiles(list) {
+  return Promise.all(list.filter((x) => !x.user).map((x) => new Promise((done) => {
+    if (document.querySelector(`link[data-theme-file="${CSS.escape(x.id)}"]`)) return done();
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = `themes/${encodeURIComponent(x.id)}.css`;
+    link.dataset.themeFile = x.id;
+    link.onload = () => builtinShapes(link).then(done);
+    link.onerror = () => done();
+    document.head.appendChild(link);
+    setTimeout(done, 1500);
+  })));
+}
+
+// Linux: besondere Formen auch in den mitgelieferten Designs nachbilden (shapes.js)
+async function builtinShapes(link) {
+  if (!shapeFallback.needed()) return;
+  try {
+    const css = await (await fetch(link.href)).text(), all = shapeFallback(css);
+    if (all === css) return;
+    const el = document.createElement('style');
+    el.textContent = all.slice(css.length);  // nur die zusaetzlichen Regeln
+    link.after(el);
+  } catch (err) { console.error('shapes', err); }
+}
+
+function applyTheme(id, menuExpanded) {
+  const info = themeInfo(id);
+  const root = document.documentElement;
+  root.dataset.theme = info.id;
+  if (info.base === 'modern') root.dataset.themeBase = 'modern'; else delete root.dataset.themeBase;
+  if (info.light) root.dataset.themeLight = ''; else delete root.dataset.themeLight;
+  root.dataset.menu = menuExpanded && (info.extras || []).includes('menu') ? 'open' : '';
+  setUserTheme(info.user ? info.id : null);
+}
+
+// Eigene Designs (Datenordner/themes): CSS kommt geprueft vom Backend und wirkt nur, solange das
+// Design gewaehlt ist - ein fehlerhaftes eigenes Design kann so die anderen nicht verstellen.
+const userCss = {};
+async function setUserTheme(id, fresh = false) {
+  let el = $('#user-theme');
+  if (!el) {
+    el = document.createElement('style');
+    el.id = 'user-theme';
+    document.head.appendChild(el);  // nach allen Design-Dateien -> gewinnt bei gleicher Spezifitaet
+  }
+  el.dataset.id = id || '';
+  if (!id) { el.textContent = ''; return; }
+  if (fresh || !(id in userCss)) {
+    try {
+      userCss[id] = shapeFallback((await call('theme_css', id)).css || '');
+    } catch (err) {
+      userCss[id] = '';
+      toast(err.message);
+    }
+  }
+  if (el.dataset.id === id) el.textContent = userCss[id];  // inzwischen kein anderes gewaehlt
+}
 
 function toast(msg) {
   if (!msg) return;  // z. B. vom Nutzer abgebrochen - nichts zu melden
@@ -49,12 +154,15 @@ function askConfirm(message, { ok = 'OK', cancel = 'Abbrechen', danger = false, 
   const yes = $('#ask-ok');
   const no = $('#ask-cancel');
   yes.textContent = t(ok);
-  no.textContent = t(cancel);
+  no.textContent = cancel ? t(cancel) : '';
+  no.hidden = !cancel;  // reine Meldung: nur ein Knopf
   yes.className = danger ? 'btn danger' : 'btn';
   const dlg = $('#askdlg');
   const field = $('#ask-input');
   field.hidden = !input;
   field.value = input?.value || '';
+  field.maxLength = input?.maxLength || 60;
+  field.type = input?.secret ? 'password' : 'text';
   const before = document.activeElement;
   dlg.hidden = false;
   if (input) { field.focus(); field.select(); } else (danger ? no : yes).focus(); // bei Riskantem steht der Fokus auf dem sicheren Knopf
@@ -152,12 +260,19 @@ $('#login-start').onclick = async () => {
 };
 
 // Rueckruf aus dem Anmeldefenster (main.py start_login), sobald Epic den Code geliefert hat
+// Beim Ab-/Anmelden alles vergessen, was zum Konto gehoert - nie die Startseite des vorigen Kontos zeigen
+function forgetAccountData() {
+  state.library = state.fab = state.projects = state.home = state.storageHtml = state.free = null;
+  state.homeAt = 0;
+}
+
 window.onEpicLogin = async (res) => {
   if (!res || !res.ok) {
     $('#login-error').textContent = (res && res.error) || t('Anmeldung fehlgeschlagen – bitte erneut versuchen.');
     $('#login-status').textContent = t('Es öffnet sich Epics Anmeldefenster. Dein Passwort geht nur an Epic – diese App sieht es nie.');
     return;
   }
+  forgetAccountData();
   await refreshAccount();
   const s = await call('settings');
   show(s.showGames ? 'games' : 'unreal');
@@ -168,13 +283,14 @@ $('#login-send').onclick = async () => {
   const res = await call('login', $('#login-text').value);
   $('#login-text').value = '';
   if (!res.ok) { $('#login-error').textContent = res.error; return; }
+  forgetAccountData();
   await refreshAccount();
   show(state.view);
 };
 $('#acc-logout').onclick = async () => {
   if (state.view === 'store' || state.view === 'account') await show('downloads'); // das Browser-Element laege sonst ueber der Anmeldung
   await call('logout');
-  state.library = state.fab = state.projects = null;
+  forgetAccountData();
   $('#content').innerHTML = '';
   refreshAccount();
 };
@@ -325,6 +441,22 @@ document.addEventListener('click', (e) => {
   if (!item.disabled) item.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMoreMenus(); });
+
+// F5: Stylesheets (Grundlook + alle Designs) frisch laden - zum Basteln an Designs ohne Neustart.
+// Nur CSS, die Seite selbst bleibt (offene Ansicht, laufende Downloads usw. bleiben unberuehrt).
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'F5') return;
+  e.preventDefault();
+  const stamp = Date.now();
+  for (const link of document.querySelectorAll('link[rel="stylesheet"]')) {
+    const url = new URL(link.getAttribute('href'), location.href);
+    url.searchParams.set('v', stamp);
+    link.href = url.href;
+  }
+  const own = $('#user-theme')?.dataset.id;
+  if (own) setUserTheme(own, true);
+  toast(t('Designs neu geladen.'));
+});
 window.addEventListener('resize', closeMoreMenus);
 document.addEventListener('scroll', closeMoreMenus, true);
 
@@ -571,6 +703,27 @@ function selfUpdateCard(s) {
     ${action}</div>`;
 }
 
+// Neue Version eines Plugins oder Designs aus dem Katalog
+function catalogUpdateCard(x, kind) {
+  const version = `${shortVersion(x.installedVersion)} → ${shortVersion(x.version)}`;
+  return `<div class="status-update">
+    <div class="status-text"><div class="tile-title" title="${esc(x.name)}">${esc(x.name)}</div>
+      <div class="tile-sub" title="${esc(version)}">${kind === 'design' ? 'Design' : 'Plugin'} · ${esc(version)}</div></div>
+    <button class="btn small" data-${kind === 'design' ? 'design' : 'catalog'}-install="${esc(x.id)}">${esc(t('Update'))}</button></div>`;
+}
+const updatable = (list) => (list?.items || []).filter((i) => i.state === 'update' && i.compatible);
+const pluginUpdateList = () => (state.plugins?.enabled ? updatable(state.catalog) : []);
+
+// Kataloge nur abfragen, wenn es etwas zu aktualisieren geben kann: Plugins an und eins installiert, Design aus dem Katalog
+async function checkCatalogs(force) {
+  const jobs = [];
+  const p = state.plugins || await loadPlugins();
+  if (p.enabled && p.items?.some((x) => x.source !== 'dev')) jobs.push(loadCatalog(force));
+  if (themeList().some((x) => x.catalog)) jobs.push(loadDesigns(force));
+  await Promise.all(jobs);
+  if (jobs.length && state.view === 'home') render();
+}
+
 function renderVersion() {
   const s = state.self;
   const el = $('#app-version');
@@ -641,9 +794,11 @@ function paintSelfUpdate(p) {
 
 function statusUpdates(h) {
   const self = state.self?.available ? 1 : 0;
-  const n = h.updates.length + h.assetUpdates.length + self;
+  const plugins = pluginUpdateList(), designs = updatable(state.designs);
+  const n = h.updates.length + h.assetUpdates.length + self + plugins.length + designs.length;
   const body = state.checking && !n ? `<p class="status-empty">${esc(t('Suche nach Updates …'))}</p>`
     : n ? (self ? selfUpdateCard(state.self) : '') + h.updates.map(updateCard).join('') + h.assetUpdates.map(assetUpdateCard).join('')
+        + plugins.map((x) => catalogUpdateCard(x, 'plugin')).join('') + designs.map((x) => catalogUpdateCard(x, 'design')).join('')
       : `<p class="status-empty ok">${esc(t('Alles aktuell'))}</p>`;
   return `<section class="status-box ${n ? 'has-updates' : ''}">
     <div class="home-head"><h2>${esc(t('Updates'))}${n ? ` <span class="count">${n}</span>` : ''}</h2>
@@ -657,12 +812,14 @@ async function loadStorage() {
     const s = await call('home_storage');
     const el = $('#status-storage');
     if (!el) return;
-    el.innerHTML = s.drives.map((d) => `<div class="status-job">
+    const html = s.drives.map((d) => `<div class="status-job">
         <div class="status-row"><span class="tile-title">${esc(d.drive)}</span><span class="tile-sub">${esc(t('{free} GB von {total} GB frei', { free: d.freeGb, total: d.totalGb }))}</span></div>
         <div class="track"><div class="fill ${d.usedPct >= 90 ? 'full' : ''}" style="width:${d.usedPct}%"></div></div></div>`).join('') +
       `<button class="status-link" data-go-local="1"><span>${esc(t('Fab-Downloads'))}</span><span class="tile-size">${esc(mb(s.vaultMb))}</span></button>` +
       // mehrfach gefragt: "warum so wenige Laufwerke?" - es sind bewusst nur die, die der Launcher nutzt
       `<p class="status-note">${esc(t('Gezeigt werden nur Laufwerke, auf denen Spiele, Engines, DevKits oder Fab-Downloads liegen – und das Laufwerk für neue Installationen.'))}</p>`;
+    state.storageHtml = html; // beim naechsten Besuch der Startseite sofort zeigen
+    if (el.innerHTML !== html) el.innerHTML = html;
   } catch { /* Startseite funktioniert auch ohne */ }
 }
 
@@ -746,7 +903,31 @@ function itemTile(e) {
     <div class="tile-body"><div class="tile-name"><div class="tile-title" title="${esc(e.title)}">${esc(e.title)}</div>${update}</div>
       <div class="tile-sub" title="${esc(info)}">${esc(info)}</div>
       ${e.plugins?.length ? `<div class="tile-sub" title="${esc(e.plugins.join(', '))}">${esc(t('Plugins'))}: ${esc(e.plugins.join(', '))}</div>` : ''}
+      ${fabPluginLine(e, job)}
       <div class="actions">${itemActions(e, launch, true)}</div></div></article>`;
+}
+
+// Fab-Plugin der Engine (Fab-Fenster im Editor): nur zeigen, wenn es fehlt oder veraltet ist
+function fabPluginLine(e, engineJob) {
+  const p = e.fabPlugin;
+  if (!p || p.state === 'ok' || engineJob) return '';
+  const job = busy(p.app);
+  const act = job
+    ? `<button class="link-btn" data-view-go="downloads" data-job-app="${esc(p.app)}">${esc(jobBadge(job))}</button>`
+    : `<button class="link-btn" data-fab-plugin="${esc(e.appName)}">${esc(p.state === 'missing' ? t('Installieren') : t('Auf {v} aktualisieren', { v: p.latest }))}</button>`;
+  return `<div class="tile-sub">${esc(t('Fab-Plugin'))}${p.installed ? ` ${esc(p.installed)}` : ''}: ${act}</div>`;
+}
+
+async function installFabPlugin(engineApp) {
+  const e = state.library?.items.find((i) => i.appName === engineApp);
+  if (!e?.fabPlugin) return;
+  const missing = e.fabPlugin.state === 'missing';
+  const text = t(missing ? 'Fab-Plugin für {title} installieren?\n\nDamit kannst du Fab direkt im Unreal Editor nutzen. Bitte schließe vorher den Unreal Editor dieser Version.'
+    : 'Fab-Plugin für {title} aktualisieren?\n\nDamit kannst du Fab direkt im Unreal Editor nutzen. Bitte schließe vorher den Unreal Editor dieser Version.', { title: e.title });
+  if (!(await askConfirm(text, { ok: missing ? 'Installieren' : 'Update' }))) return;
+  await call('install_fab_plugin', engineApp);
+  toast(t('Zur Warteschlange hinzugefügt.'));
+  await pollDownloads.once();
 }
 
 const mb = (v) => (v >= 1024 ? `${(v / 1024).toFixed(1)} GB` : `${Math.round(v)} MB`);
@@ -814,8 +995,8 @@ function jobRow(j) {
   const live = j.status === 'running' && j.progress > 0 && j.phase !== 'verify' ? ` · ${j.speed.toFixed(1)} MB/s · ${t('noch {eta}', { eta: j.eta })}` : '';
   const pausable = j.action !== 'uninstall';
   let btn = '';
-  // j.linux: Engine-Download von Epics Linux-Seite (laeuft im Store-Bereich - ohne Pause/Wiederholen)
-  if (j.status === 'running' && pausable && !j.linux) btn = `<button class="btn ghost small" data-pause="${j.id}">${esc(t('Pause'))}</button>`;
+  // j.linux: Engine von Epics Linux-Seite - Pause nur waehrend des Downloads (Entpacken laesst sich nur abbrechen)
+  if (j.status === 'running' && pausable && (!j.linux || j.pausable)) btn = `<button class="btn ghost small" data-pause="${j.id}">${esc(t('Pause'))}</button>`;
   if (j.status === 'paused') btn = `<button class="btn small" data-resume="${j.id}">${esc(t('Fortsetzen'))}</button>`;
   if (j.status === 'failed' && !j.linux) btn = `<button class="btn ghost small" data-resume="${j.id}">${esc(t('Erneut versuchen'))}</button>`;
   if (OPEN.includes(j.status) && (j.status !== 'running' || pausable)) {
@@ -942,7 +1123,9 @@ async function openPreview(appName) {
       <dt>${esc(t('Optionale Inhalte'))}</dt><dd>${esc(comps)}</dd>
     </dl>
     ${p.upToDate ? '' : removed}
-    ${!p.upToDate && p.source === 'egl' ? `<p class="note">${esc(t('Wurde mit dem Epic Launcher installiert. Er bekommt den neuen Stand danach automatisch mitgeteilt.'))}</p>` : ''}`;
+    ${p.upToDate ? '' : state.library?.items.find((i) => i.appName === appName)?.eglNew
+      ? `<p class="note bad">${esc(t('Der neue Epic Launcher führt dieses Element auch, bekommt den neuen Stand aber nicht mitgeteilt. Aktualisiere es deshalb nur noch über den Siccora Launcher.'))}</p>`
+      : p.source === 'egl' ? `<p class="note">${esc(t('Wurde mit dem Epic Launcher installiert. Er bekommt den neuen Stand danach automatisch mitgeteilt.'))}</p>` : ''}`;
   // Neue Versionsnummer ohne geaenderte Dateien: das Update muss trotzdem laufen, sonst bleibt die Meldung stehen
   $('#preview-start').hidden = p.upToDate ? !onlyVersion : !p.enoughSpace;
   if (p.acknowledged) {  // Hinweis sofort aus Liste und Uebersicht nehmen
@@ -1618,10 +1801,13 @@ async function render() {
   const fabFilters = v !== 'fab' || state.fabTab === 'local';
   $('#filter-engine').hidden = $('#filter-type').hidden = $('#filter-cat').hidden = $('#filter-sort').hidden = fabFilters;
   $('#filter-state').hidden = v !== 'games';
-  $('#search').hidden = $('#refresh').hidden = ['home', 'store', 'account', 'downloads', 'settings', 'tools'].includes(v);
+  $('#search').hidden = $('#refresh').hidden = ['home', 'store', 'account', 'downloads', 'settings', 'tools'].includes(v)
+    || v.startsWith('plugin:');
   if (v === 'unreal' || v === 'cleanup') $('#search').hidden = true;
   if (v === 'crashes') $('#search').hidden = false;
   const none = `<p class="empty">${esc(t('Nichts gefunden.'))}</p>`;
+
+  if (v.startsWith('plugin:')) { renderPlugin(v.slice(7)); return; }
 
   if (v === 'settings') {
     // sofort aus dem gemerkten Stand zeigen - beim ersten Besuch der Startseite ist der Python-Teil kurz
@@ -1639,28 +1825,27 @@ async function render() {
         <div class="label">${esc(t(label))}</div><div class="control">${control}</div>
         <div class="help">${esc(t(help))}</div>${note ? `<div class="setting-note">${note}</div>` : ''}</div>`;
     const linux = state.platform === 'linux';
-    $('#content').innerHTML = `<div class="settings">
-      <div>
-        <h2 class="section">${esc(t('Allgemein'))}</h2>
-        ${setting('Sprache', linux ? 'Sprache der Oberfläche. Beim ersten Start wird die Systemsprache übernommen.' : 'Sprache der Oberfläche. Beim ersten Start wird die Windows-Sprache übernommen.',
+    const sw = (key, on) => `<label class="switch"><input type="checkbox" data-setting="${key}" ${on ? 'checked' : ''}><span></span></label>`;
+    const tabs = [['general', 'Allgemein'], ['look', 'Aussehen'], ['downloads', 'Downloads'], ['fab', 'Fab & Speicher'], ['plugins', 'Plugins']];
+    if (!tabs.some(([k]) => k === state.settingsTab)) state.settingsTab = 'general';
+    const tab = state.settingsTab;
+    const advanced = (inner) => `<details class="settings-advanced" ${state.settingsAdv ? 'open' : ''}>
+        <summary>${esc(t('Erweitert'))}</summary>${inner}</details>`;
+    let body = '';
+    if (tab === 'general') {
+      body = `${setting('Sprache', 'Sprache der Oberfläche.',
           `<select data-setting="language">${Object.entries(LANGUAGES).map(([k, n]) =>
             `<option value="${k}" ${k === LANG ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`)}
-        ${setting('Design', 'Aussehen des Launchers: Siccora ist das Standard-Design, dazu gibt es dunkle und helle Alternativen.',
-          `<select data-setting="theme">${THEMES.map(([k, n]) =>
-            `<option value="${k}" ${k === (s.theme || 'siccora') ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select>`)}
-        ${s.theme === 'cinematic' ? setting('Menü immer ausgeklappt', 'Zeigt im Design Cinematic immer Symbole und Beschriftung – sonst klappt das Menü erst beim Darüberfahren auf.',
-          `<label class="switch"><input type="checkbox" data-setting="menuExpanded" ${s.menuExpanded ? 'checked' : ''}><span></span></label>`) : ''}
         ${linux ? setting('Mit dem System starten', 'Startet den Launcher bei der Anmeldung am Desktop.',
           `<select data-setting="autostart">${[['off', 'Aus'], ['normal', 'Normal']].map(([k, n]) =>
             `<option value="${k}" ${k === s.autostart ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select>`)
-        : setting('Mit Windows starten', 'Startet den Launcher bei der Windows-Anmeldung – normal im Fenster oder still im Infobereich neben der Uhr.',
+        : setting('Mit Windows starten', 'Beim Anmelden starten – im Fenster oder still im Infobereich.',
           `<select data-setting="autostart">${[['off', 'Aus'], ['normal', 'Normal'], ['tray', 'Im Infobereich']].map(([k, n]) =>
             `<option value="${k}" ${k === s.autostart ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select>`)}
-        ${linux ? '' : setting('Beim Schließen im Infobereich weiterlaufen', 'Das X schließt nur das Fenster, der Launcher läuft neben der Uhr weiter – z. B. für Downloads. Ganz beenden über das Symbol dort.',
-          `<label class="switch"><input type="checkbox" data-setting="closeToTray" ${s.closeToTray ? 'checked' : ''}><span></span></label>`)}
-        ${setting('Bereich „Spiele“ anzeigen', 'Der Launcher ist aufs Arbeiten mit Unreal ausgerichtet. Ausgeblendet verschwindet „Spiele“ aus dem Menü.',
-          `<label class="switch"><input type="checkbox" data-setting="showGames" ${s.showGames ? 'checked' : ''}><span></span></label>`)}
-        ${linux ? setting('Spiele starten mit (experimentell)', 'Epic liefert Spiele nur für Windows. Unter Linux laufen sie über Proton oder Wine – nicht jedes Spiel läuft. Steams Proton, Proton-GE und Wine werden automatisch gefunden.',
+        ${linux ? '' : setting('Beim Schließen im Infobereich weiterlaufen', 'Das X schließt nur das Fenster, Downloads laufen weiter. Beenden über das Symbol neben der Uhr.',
+          sw('closeToTray', s.closeToTray))}
+        ${setting('Bereich „Spiele“ anzeigen', 'Ausgeblendet verschwindet „Spiele“ aus dem Menü.', sw('showGames', s.showGames))}
+        ${linux ? setting('Spiele starten mit (experimentell)', 'Windows-Spiele laufen unter Linux über Proton oder Wine – nicht jedes Spiel läuft.',
           `<select data-setting="gameRunner"><option value="">${esc(t('Keins gewählt'))}</option>${(s.gameRunners || []).map((r) =>
             `<option value="${esc(r.id)}" ${r.id === s.gameRunner ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`,
           (s.gameRunners || []).length
@@ -1668,32 +1853,64 @@ async function render() {
             ? esc((s.antiCheat || []).length ? t('Anti-Cheat-Laufzeiten von Steam gefunden: {list} – werden beim Spielstart genutzt.', { list: s.antiCheat.join(', ') })
               : t('Keine Anti-Cheat-Laufzeiten von Steam gefunden. Für Spiele mit EasyAntiCheat oder BattlEye in Steam unter Bibliothek → Tools installieren.'))
             : esc(t('Kein Proton und kein Wine gefunden. Installiere Steam (enthält Proton) oder Proton-GE und öffne die Einstellungen dann erneut.'))) : ''}
-      </div>
-      <div>
-        <h2 class="section">${esc(t('Downloads'))}</h2>
-        ${setting('Installationsordner', 'Hier landen neu installierte Spiele, Engines und DevKits. Updates bleiben immer im vorhandenen Ordner.',
+        ${linux ? setting('DevKits starten mit (experimentell)', 'DevKits wie das ARK DevKit sind Windows-Programme und laufen unter Linux über Proton oder Wine. Proton-GE wird empfohlen.',
+          `<select data-setting="toolRunner"><option value="">${esc(t('Wie bei Spielen'))}</option>${(s.gameRunners || []).map((r) =>
+            `<option value="${esc(r.id)}" ${r.id === s.toolRunner ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`) : ''}
+        ${linux ? setting('Proton-GE', 'Der Launcher lädt Proton-GE auf Wunsch selbst von der offiziellen GitHub-Seite, prüft die Datei und legt sie in seinen eigenen Ordner. Danach steht es oben zur Auswahl.',
+          '<span id="proton-ge-ctl"></span>', '<span id="proton-ge-note"></span>') : ''}`;
+    } else if (tab === 'look') {
+      const cur = themeInfo(s.theme);
+      const panes = `<div class="tabs plugin-panes" role="tablist">
+          <button class="tab${state.designPane === 'installed' ? ' active' : ''}" role="tab" aria-selected="${state.designPane === 'installed'}" data-design-pane="installed">${esc(t('Installiert'))} (${themeList().length})</button>
+          <button class="tab${state.designPane === 'discover' ? ' active' : ''}" role="tab" aria-selected="${state.designPane === 'discover'}" data-design-pane="discover">${esc(t('Entdecken'))}${designUpdates() ? ` (${designUpdates()})` : ''}</button></div>`;
+      body = panes + (state.designPane === 'discover' ? designCatalogHtml(cur.id) + setting('Dein Design im Katalog',
+          'Jeder kann ein Design einreichen. Es wird automatisch geprüft und danach von Siccora Studio freigegeben.',
+          `<button class="btn ghost small" data-guide="designs">${esc(t('Anleitung'))}</button>`) : `<div class="theme-grid">${themeList().map((x) => {
+          return `<button class="theme-tile${x.id === cur.id ? ' active' : ''}" data-theme-pick="${esc(x.id)}" style="${esc(themeStyle(x))}" aria-pressed="${x.id === cur.id}">
+            <span class="theme-mini" aria-hidden="true"${x.catalog ? ` data-theme-shot="${esc(x.id)}"` : ''}>${themeShot(x)}<span class="tm-side"><i></i><i></i><i></i></span>
+              <span class="tm-main"><span class="tm-title"></span><span class="tm-cards"><i></i><i></i><i></i></span><span class="tm-btn"></span></span></span>
+            <span class="theme-name">${esc(themeName(x))}${x.user && !x.catalog ? ` <span class="theme-tag">${esc(t('Eigenes'))}</span>` : ''}</span></button>`;
+        }).join('')}</div>
+        ${(cur.extras || []).includes('menu') ? setting('Menü immer ausgeklappt', 'Symbole und Beschriftung immer zeigen statt erst beim Darüberfahren.',
+          sw('menuExpanded', s.menuExpanded)) : ''}
+        ${setting('Eigenes Design erstellen', 'Im Browser per Mausklick Farben und Formen ändern, ganz ohne zu programmieren. Heraus kommt eine Design-Datei (.scdesign) für den Launcher.',
+          `<button class="btn ghost small" data-url="${SITE}/designer/">${esc(t('Design online erstellen'))}</button>
+           <button class="btn ghost small" data-guide="designs">${esc(t('Anleitung'))}</button>`)}
+        ${setting('Eigene Designs', 'Eine Design-Datei (.scdesign oder .css) installieren. F5 lädt geänderte Dateien neu.',
+          `<button class="btn ghost small" data-theme-install>${esc(t('Design installieren …'))}</button>
+           <button class="btn ghost small" data-theme-folder>${esc(t('Ordner öffnen'))}</button>
+           ${cur.user ? `<button class="btn ghost small danger" data-theme-remove="${esc(cur.id)}">${esc(t('Dieses Design entfernen'))}</button>` : ''}`)}`);
+    } else if (tab === 'downloads') {
+      body = `${setting('Installationsordner', 'Für neue Spiele, Engines und DevKits. Updates bleiben im vorhandenen Ordner.',
           `<code title="${esc(s.installDir || '')}">${esc(s.installDir || t('noch nicht festgelegt'))}</code>
            <button class="btn ghost small" data-pick-setting="installDir">${esc(t('Ändern'))}</button>`)}
-        ${setting('Zwischenordner für Fab-Assets', 'Fab-Assets werden hier zwischengespeichert und danach ins Projekt kopiert. Der Ordner wird danach wieder geleert.',
+        ${setting('Download-Tempo', 'Lässt Leitung für anderes übrig. Gilt sofort, auch für laufende Downloads.',
+          `<select data-setting="speedLimit">${s.speedChoices.map((n) =>
+            `<option value="${n}" ${n === s.speedLimit ? 'selected' : ''}>${n ? `${n} MB/s` : esc(t('Maximal'))}</option>`).join('')}</select>`)}
+        ${setting('Nachkontrolle nach Installation und Update', 'Vergleicht die Dateien mit Epics Prüfsummen und lädt Fehlerhaftes neu. Große DevKits brauchen dadurch länger.',
+          sw('verifyAfter', s.verifyAfter))}
+        ${advanced(setting('Parallele Verbindungen', 'Mehr Verbindungen laden schneller, brauchen aber je ca. 40 MB Arbeitsspeicher. Gilt ab dem nächsten Download-Start.',
+          `<select data-setting="maxWorkers">${s.workerChoices.map((n) =>
+            `<option value="${n}" ${n === s.maxWorkers ? 'selected' : ''}>${n}${n === 16 ? ` (${esc(t('Standard'))})` : ''}</option>`).join('')}</select>`,
+          s.ramGb && s.maxWorkers > s.ramGb ? `<span class="bad-text">${esc(t('Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.', { ram: s.ramGb }))}</span>` : ''))}`;
+    } else if (tab === 'fab') {
+      body = `${setting('Zwischenordner für Fab-Assets', 'Hier landen Fab-Assets kurz, bevor sie ins Projekt kopiert werden.',
           `<code title="${esc(s.vaultDir)}">${esc(s.vaultDir)}</code>
            <button class="btn ghost small" data-pick-setting="vaultDir">${esc(t('Ändern'))}</button>
            <button class="btn ghost small" data-reset-setting="vaultDir">${esc(t('Standard'))}</button>`)}
-        ${setting('Assets behalten', 'Geladene Fab-Assets bleiben im Zwischenordner liegen – für weitere Projekte ist dann kein neuer Download nötig. Braucht entsprechend Speicherplatz.',
-          `<label class="switch"><input type="checkbox" data-setting="keepAssets" ${s.keepAssets ? 'checked' : ''}><span></span></label>`)}
-        ${linux ? '' : setting('Epics Vault-Cache mitnutzen', 'Liegt ein Asset schon vollständig und aktuell in Epics Vault-Cache, wird es von dort kopiert statt neu geladen. Gelöscht wird dort nur, was du selbst unter „Lokal gespeichert“ entfernst.',
-          `<label class="switch"><input type="checkbox" data-setting="useEpicVault" ${s.useEpicVault ? 'checked' : ''}><span></span></label>`)}
-        ${linux ? '' : `<p class="help vault-dirs">${esc(t('Gefundene Vault-Ordner des Epic Launchers:'))} ${s.epicVaultDirs.length
-          ? s.epicVaultDirs.map((d) => `<code>${esc(d)}</code>`).join(' ') : esc(t('keine'))}</p>`}
-        ${setting('Nachkontrolle nach Installation und Update', 'Wie beim Epic Launcher: Nach einem Update werden die geänderten Dateien, nach einer Installation alle Dateien mit Epics Prüfsummen verglichen. Fehlerhaftes wird automatisch neu geladen. Bei großen DevKits dauert eine Neuinstallation dadurch länger.',
-          `<label class="switch"><input type="checkbox" data-setting="verifyAfter" ${s.verifyAfter ? 'checked' : ''}><span></span></label>`)}
-        ${setting('Download-Tempo', 'Begrenzt das Tempo aller Downloads, damit genug Leitung für anderes bleibt. Gilt sofort, auch für laufende Downloads.',
-          `<select data-setting="speedLimit">${s.speedChoices.map((n) =>
-            `<option value="${n}" ${n === s.speedLimit ? 'selected' : ''}>${n ? `${n} MB/s` : esc(t('Maximal'))}</option>`).join('')}</select>`)}
-        ${setting('Parallele Verbindungen', 'Epic begrenzt das Tempo je Verbindung – mehr Verbindungen laden schneller, brauchen aber mehr Arbeitsspeicher (ca. 40 MB je Verbindung). Gilt ab dem nächsten Start oder Fortsetzen eines Downloads. Bei einem Tempolimit nutzt der Launcher nur so viele, wie dafür nötig sind.',
-          `<select data-setting="maxWorkers">${s.workerChoices.map((n) =>
-            `<option value="${n}" ${n === s.maxWorkers ? 'selected' : ''}>${n}${n === 16 ? ` (${esc(t('Standard'))})` : ''}</option>`).join('')}</select>`,
-          s.ramGb && s.maxWorkers > s.ramGb ? `<span class="bad-text">${esc(t('Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.', { ram: s.ramGb }))}</span>` : '')}
-      </div></div>`;
+        ${setting('Assets behalten', 'Spart neue Downloads für weitere Projekte, braucht aber Platz.', sw('keepAssets', s.keepAssets))}
+        ${linux ? '' : setting('Epics Vault-Cache mitnutzen', 'Liegt ein Asset aktuell in Epics Cache, wird es von dort kopiert. Dort gelöscht wird nur, was du unter „Lokal gespeichert“ entfernst.',
+          sw('useEpicVault', s.useEpicVault))}
+        ${linux ? '' : advanced(`<p class="help vault-dirs">${esc(t('Gefundene Vault-Ordner des Epic Launchers:'))} ${s.epicVaultDirs.length
+          ? s.epicVaultDirs.map((d) => `<code>${esc(d)}</code>`).join(' ') : esc(t('keine'))}</p>`)}`;
+    } else body = pluginSettingsHtml(s, setting);
+    $('#content').innerHTML = `<div class="tabs settings-tabs" role="tablist">${tabs.map(([k, label]) =>
+        `<button class="tab${k === tab ? ' active' : ''}" role="tab" aria-selected="${k === tab}" data-settings-tab="${k}">${esc(t(label))}</button>`).join('')}</div>
+      <div class="settings settings-${tab}">${body}</div>`;
+    if (linux && tab === 'general') renderProtonGe();
+    if (tab === 'look') { loadDesignShots(); loadTileColors(); }
+    // Updates anzeigen - die Liste nur holen, wenn ueberhaupt ein Design aus dem Katalog da ist
+    else if (tab === 'look' && !state.designs && !state.designsBusy && themeList().some((x) => x.catalog)) loadDesigns();
     return;
   }
 
@@ -1752,14 +1969,25 @@ async function render() {
   }
 
   if (v === 'home') {
-    const h = await call('home');
-    state.home = h;
+    // Sofort aus dem letzten Stand zeigen (der Abruf liest Bibliothek, Projekte und Engine-Verlauf und
+    // braucht spuerbar Zeit) - den frischen Stand im Hintergrund holen und nur bei Aenderung neu zeichnen.
+    let h = state.home;
+    if (!h) state.home = h = await call('home');
+    else if (Date.now() - (state.homeAt || 0) > 1500) {
+      state.homeAt = Date.now();
+      call('home').then((fresh) => {
+        const changed = JSON.stringify(fresh) !== JSON.stringify(state.home);
+        state.home = fresh;
+        if (changed && state.view === 'home') render();
+      }).catch(() => { /* letzter Stand bleibt */ });
+    }
+    if (!state.homeAt) state.homeAt = Date.now();
     $('#meta').textContent = '';
     state.list = [];
     const head = (title, extra = '') => `<div class="home-head"><h2>${esc(t(title))}</h2>${extra}</div>`;
     const tiles = (items, card, empty) => (items.length
       ? `<div class="tiles">${items.map(card).join('')}</div>` : `<p class="home-empty">${esc(t(empty))}</p>`);
-    const hero = document.documentElement.dataset.theme === 'cinematic' && h.recent.length ? heroTile(h.recent[0]) : '';
+    const hero = themeHas('hero') && h.recent.length ? heroTile(h.recent[0]) : '';
     $('#content').innerHTML = `<div class="home"><div class="home-main">${hero}
       <section>${head('Gratis auf Fab', `<button class="link" data-url="https://www.fab.com/limited-time-free">${esc(t('Alle auf Fab ansehen'))}</button>`)}
         <div id="home-free">${state.free ? freeTiles(state.free) : `<p class="home-empty">${esc(t('Lade …'))}</p>`}</div></section>
@@ -1768,7 +1996,7 @@ async function render() {
     </div>
     <aside class="home-status">
       ${statusUpdates(h)}
-      <section class="status-box"><div class="home-head"><h2>${esc(t('Speicherplatz'))}</h2><button class="link" data-view-go="cleanup">${esc(t('Aufräumen'))}</button></div><div id="status-storage"><p class="status-empty">${esc(t('Lade …'))}</p></div></section>
+      <section class="status-box"><div class="home-head"><h2>${esc(t('Speicherplatz'))}</h2><button class="link" data-view-go="cleanup">${esc(t('Aufräumen'))}</button></div><div id="status-storage">${state.storageHtml || `<p class="status-empty">${esc(t('Lade …'))}</p>`}</div></section>
     </aside></div>`;
     loadThumbs();
     loadFree();
@@ -1834,17 +2062,56 @@ async function render() {
 
   // Unreal-Bereich: nur Installiertes (und was gerade installiert wird)
   if (state.platform === 'linux') return renderLinuxEngines();
-  const shown = (kind) => data.items.filter((i) => i.kind === kind && (i.installed || busy(i.appName)));
-  const engines = shown('engine').sort((a, b) => b.title.localeCompare(a.title, undefined, { numeric: true }));
-  const tools = shown('tool').sort((a, b) => a.title.localeCompare(b.title));
-  const block = (title, kind, label, items, empty) => `<section class="items-block">
-    <div class="home-head"><h2>${esc(t(title))}</h2><div class="home-actions"><button class="btn ghost small" data-adopt-kind="${kind}">${esc(t('Vorhandene hinzufügen'))}</button><button class="btn ghost small" data-add-kind="${kind}">${esc(t(label))}</button></div></div>
-    ${items.length ? `<div class="items">${items.map(itemTile).join('')}</div>` : `<p class="home-empty">${esc(t(empty))}</p>`}</section>`;
+  const engines = shownKind(data, 'engine').sort((a, b) => b.title.localeCompare(a.title, undefined, { numeric: true }));
+  const tools = shownKind(data, 'tool').sort((a, b) => a.title.localeCompare(b.title));
   state.list = [];
   $('#meta').textContent = t('{e} Engines und {t} Tools installiert · Stand {ago}',
     { e: engines.filter((x) => x.installed).length, t: tools.filter((x) => x.installed).length, ago: ago(data.updated) });
-  $('#content').innerHTML = block('Engine-Versionen', 'engine', 'Neue Engine installieren', engines, 'Noch keine Engine installiert.') +
-    block('DevKits & Tools', 'tool', 'Neues DevKit installieren', tools, 'Noch kein DevKit installiert.');
+  $('#content').innerHTML = kindBlock('Engine-Versionen', 'engine', 'Neue Engine installieren', engines, 'Noch keine Engine installiert.') +
+    kindBlock('DevKits & Tools', 'tool', 'Neues DevKit installieren', tools, 'Noch kein DevKit installiert.');
+}
+
+// Bereich der Unreal-Seite (Engines bzw. DevKits & Tools) - unter Windows und Linux derselbe
+const shownKind = (data, kind) => data.items.filter((i) => i.kind === kind && (i.installed || busy(i.appName)));
+const kindBlock = (title, kind, label, items, empty, note = '') => `<section class="items-block">
+    <div class="home-head"><h2>${esc(t(title))}</h2><div class="home-actions"><button class="btn ghost small" data-adopt-kind="${kind}">${esc(t('Vorhandene hinzufügen'))}</button><button class="btn ghost small" data-add-kind="${kind}">${esc(t(label))}</button></div></div>
+    ${note}${items.length ? `<div class="items">${items.map(itemTile).join('')}</div>` : `<p class="home-empty">${esc(t(empty))}</p>`}</section>`;
+
+// --- Proton-GE selbst laden (Einstellungen, nur Linux) ---
+let protonGeTimer = null;
+async function renderProtonGe(wasRunning = false) {
+  clearTimeout(protonGeTimer);
+  if (!$('#proton-ge-ctl')) return;
+  let r;
+  try { r = await call('proton_ge_info'); } catch { return; }
+  const ctl = $('#proton-ge-ctl');
+  const note = $('#proton-ge-note');
+  if (!ctl || !note) return;
+  const j = r.job || {};
+  const running = ['downloading', 'verifying', 'extracting'].includes(j.state);
+  if (running) {
+    ctl.innerHTML = `<button class="btn ghost small" data-proton-ge-cancel="1">${esc(t('Abbrechen'))}</button>`;
+    note.textContent = j.state === 'downloading'
+      ? t('{v} wird geladen: {a} von {b}', { v: j.version, a: mb((j.done || 0) / 1048576), b: mb((j.total || 0) / 1048576) })
+      : t(j.state === 'verifying' ? 'Prüfe die Datei …' : 'Packe aus …');
+    protonGeTimer = setTimeout(() => renderProtonGe(true), 1000);
+    return;
+  }
+  if (wasRunning && j.state === 'done') {  // neue Version in die Auswahlfelder uebernehmen
+    state.settings = null;
+    if (state.view === 'settings') render();
+    toast(t('Proton-GE {v} ist installiert.', { v: j.version }));
+    return;
+  }
+  ctl.innerHTML = r.updateAvailable
+    ? `<button class="btn small" data-proton-ge-install="1">${esc(t(r.installed.length ? 'Auf {v} aktualisieren' : 'Proton-GE herunterladen', { v: r.latest }))}</button>` : '';
+  const parts = [];
+  if (r.installed.length) parts.push(t('Installiert: {list}', { list: r.installed.join(', ') }));
+  if (r.updateAvailable) parts.push(t('Neueste Version: {v} ({size})', { v: r.latest, size: mb(r.sizeMb || 0) }));
+  else if (r.latest) parts.push(t('Aktuell.'));
+  if (!r.latest && r.fetchError) parts.push(t('GitHub ist gerade nicht erreichbar.'));
+  if (j.state === 'failed') parts.push(j.errorText || j.error);
+  note.textContent = parts.join(' · ');
 }
 
 // --- Unreal Engine unter Linux (ZIP von Epics Seite einrichten, erkennen, starten) ---
@@ -1853,6 +2120,7 @@ window.onLinuxEngineDownload = (code) => {
   const text = {
     started: 'Download gestartet – den Fortschritt siehst du unter „Downloads“.',
     notengine: 'Hier lädt der Launcher nur die Unreal Engine für Linux (Linux_Unreal_Engine_….zip).',
+    failed: 'Der Download bei Epic ist fehlgeschlagen – bitte noch einmal versuchen.',
     busy: 'Es wird schon eine Engine geladen oder eingerichtet.',
     exists: 'Diese Version liegt schon im Zielordner.',
     space: 'Zu wenig Speicherplatz im Zielordner für Download und Entpacken.',
@@ -1864,11 +2132,14 @@ window.onLinuxEngineDownload = (code) => {
 };
 
 async function renderLinuxEngines() {
-  const data = await call('linux_engines_list');
+  const [data, lib] = await Promise.all([call('linux_engines_list'), loadLibrary()]);
   if (state.view !== 'unreal') return;
   state.list = [];
   const engines = data.engines || [];
-  $('#meta').textContent = t('{n} Engines eingerichtet', { n: engines.length });
+  // DevKits sind Windows-Programme: Installieren, Optionen, Prüfen usw. wie unter Windows, Start über Proton/Wine
+  const tools = shownKind(lib, 'tool').sort((a, b) => a.title.localeCompare(b.title));
+  $('#meta').textContent = t('{e} Engines und {t} Tools installiert · Stand {ago}',
+    { e: engines.length, t: tools.filter((x) => x.installed).length, ago: ago(lib.updated) });
   const imp = data.import || {};
   const busyJob = ['running', 'downloading', 'removing', 'moving'].includes(imp.state);
   // Fortschritt steht unter „Downloads“ - hier nur ein Hinweis mit Sprung dorthin
@@ -1900,7 +2171,9 @@ async function renderLinuxEngines() {
       <button class="btn ghost small" data-linux-dir="1" ${busyJob ? 'disabled' : ''}>${esc(t('Ändern'))}</button></div>
     ${job}${newer}
     ${engines.length ? `<div class="items">${engines.map(tile).join('')}</div>` : `<p class="home-empty">${esc(t('Noch keine Engine eingerichtet. Mit „Engine von Epic installieren“ öffnet sich Epics Linux-Seite hier im Launcher: Version wählen, auf Download klicken – den Rest erledigt der Launcher.'))}</p>`}
-    <p class="status-note">${esc(t('Die Unreal Engine für Linux kommt von Epics Webseite – der Launcher lädt sie dort und richtet sie für dich ein. DevKits gibt es nur für Windows.'))}</p></section>`;
+    <p class="status-note">${esc(t('Die Unreal Engine für Linux kommt von Epics Webseite – der Launcher lädt sie dort und richtet sie für dich ein.'))}</p></section>` +
+    kindBlock('DevKits & Tools', 'tool', 'Neues DevKit installieren', tools, 'Noch kein DevKit installiert.',
+      `<p class="status-note">${esc(t('DevKits sind Windows-Programme und starten unter Linux über Proton oder Wine (experimentell). Die Version wählst du in den Einstellungen unter „DevKits starten mit“.'))}</p>`);
 }
 
 // Engine-Ordner waehlen (Linux) - true, wenn einer gesetzt wurde
@@ -1919,7 +2192,7 @@ function storeRect() {
   const frame = $('#store-frame');
   if (!frame) return null;
   // bis zum unteren Fensterrand ausdehnen
-  frame.style.height = `${Math.max(200, window.innerHeight - frame.getBoundingClientRect().top - 16)}px`;
+  frame.style.height = `${Math.max(200, window.innerHeight - dockHeight() - frame.getBoundingClientRect().top - 16)}px`;
   const r = frame.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   return { x: r.left * dpr, y: r.top * dpr, w: r.width * dpr, h: r.height * dpr };
@@ -2305,14 +2578,19 @@ async function runCleanup() {
 
 async function show(view, refresh = false) {
   const panel = (x) => x === 'store' || x === 'account'; // eigenes Browser-Element ueber dem Inhalt
+  setTimeout(syncPluginArea); // Fensterelement eines Plugins verschwindet mit seiner Seite
+  setTimeout(syncDock);
   if (panel(state.view) && state.view !== view) call('store_hide', state.view);
   state.view = view;
+  $('#nav-plugins').classList.remove('open'); // die neue Seite zeigt sich selbst, nichts wieder einblenden
+  $('.nav-plugins-btn')?.setAttribute('aria-expanded', 'false');
   document.body.classList.toggle('store-mode', panel(view));
   document.body.classList.toggle('home-mode', view === 'home');
   document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === view
     || (b.dataset.view === 'tools' && TOOL_VIEWS.includes(view))));
+  syncPluginMenu();
   $('#acc-open').classList.toggle('active', view === 'account');
-  $('#view-title').textContent = t(TITLES[view]);
+  $('#view-title').textContent = view.startsWith('plugin:') ? (pluginById(view.slice(7))?.name || '') : t(TITLES[view]);
   try {
     if (refresh) {
       $('#content').innerHTML = `<p class="loading">${esc(t(view === 'crashes' ? 'Lese Absturzberichte …' : view === 'cleanup' ? 'Suche nach aufräumbaren Ordnern …' : view === 'projects' ? 'Suche Projekte …' : view === 'fab' && state.fabTab === 'local' ? 'Lese lokale Assets …' : 'Lade von Epic … das kann beim ersten Mal eine Minute dauern.'))}</p>`;
@@ -2332,6 +2610,717 @@ async function show(view, refresh = false) {
   }
 }
 
+// --- Plugins (experimentell) ---------------------------------------------
+// Ein Plugin laeuft in einem <iframe sandbox="allow-scripts"> vom eigenen Plugin-Server
+// (anderer Ursprung). Es spricht nur per postMessage mit dieser Seite; hier wird jede
+// Anfrage dem Rahmen zugeordnet, aus dem sie kam - nie dem, was die Nachricht behauptet.
+const PLUGIN_THEME = ['bg', 'surface', 'raised', 'line', 'line-soft', 'ink', 'muted', 'faint', 'brand', 'amber', 'on-brand', 'ok', 'warn'];
+// Plugins sehen aus wie das gewaehlte Design - auch wie selbst gebaute: Wir messen an echten (unsichtbaren)
+// Knoepfen, Karten und Feldern, wie sie gerade aussehen, und geben das als --sc-btn-bg, --sc-card-clip ... weiter.
+const PLUGIN_PROBE = { btn: ['button', 'btn'], ghost: ['button', 'btn ghost'], danger: ['button', 'btn danger'], card: ['div', 'card'], input: ['input', ''] };
+function pluginTheme() {
+  const root = getComputedStyle(document.documentElement);
+  const theme = Object.fromEntries(PLUGIN_THEME.map((k) => [k, root.getPropertyValue(`--${k}`).trim()]));
+  theme.bad = root.getPropertyValue('--danger').trim() || '#F07A5A';
+  theme.scheme = document.documentElement.dataset.themeLight !== undefined ? 'light' : 'dark';
+  for (const k of ['font-display', 'font-body']) theme[k] = root.getPropertyValue(`--${k}`).trim();
+  const box = document.createElement('div');
+  box.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;left:0;top:0';
+  document.querySelector('main').append(box);
+  for (const [name, [tag, cls]] of Object.entries(PLUGIN_PROBE)) {
+    const el = document.createElement(tag);
+    el.className = cls;
+    if (tag === 'input') el.type = 'search';
+    box.append(el);
+    const c = getComputedStyle(el);
+    const look = {
+      bg: c.backgroundImage === 'none' ? c.backgroundColor : `${c.backgroundImage} ${c.backgroundColor}`,
+      border: `${c.borderTopWidth} ${c.borderTopStyle} ${c.borderTopColor}`, radius: c.borderTopLeftRadius, clip: c.clipPath, shadow: c.boxShadow, color: c.color,
+    };
+    // Umgerechnete Formen (shapes.js, Linux) passen nicht auf Plugins: Aussparungen ohne ihr Zeichen, Raender fehlen.
+    // Dort gilt wie unter Windows die normale Ecke des Designs.
+    const plain = c.getPropertyValue('--shape-radius').trim();
+    if (plain && /^shape\(/.test(c.clipPath)) Object.assign(look, { radius: plain, clip: 'none' });
+    if (name === 'btn') Object.assign(look, { weight: c.fontWeight, case: c.textTransform, spacing: c.letterSpacing });
+    for (const [k, v] of Object.entries(look)) if (!/url\(/i.test(v)) theme[`${name}-${k}`] = v;
+  }
+  box.remove();
+  return theme;
+}
+// Der Rahmen fuellt genau den Platz unter der Ueberschrift - so scrollt nur das Plugin, nicht zusaetzlich die Seite
+function fitPlugin() {
+  const el = pluginFrame.el;
+  const main = document.querySelector('main');
+  if (!el?.isConnected) return;
+  const top = el.getBoundingClientRect().top - main.getBoundingClientRect().top + main.scrollTop;
+  el.style.height = `${Math.max(420, Math.floor(main.clientHeight - top - parseFloat(getComputedStyle(main).paddingBottom) / 2))}px`;
+}
+window.addEventListener('resize', fitPlugin);
+const PLUGIN_ALLOW = ['camera', 'microphone', 'geolocation', 'display-capture', 'clipboard-read', 'clipboard-write', 'usb',
+  'serial', 'hid', 'bluetooth', 'payment', 'midi', 'fullscreen', 'publickey-credentials-get', 'screen-wake-lock']
+  .map((f) => `${f} 'none'`).join('; ');
+const pluginFrame = { id: null, el: null, lastNotify: 0, asking: false };
+const pluginById = (id) => state.plugins?.items?.find((p) => p.id === id);
+
+async function loadPlugins() {
+  try { state.plugins = await call('plugins_state'); } catch { state.plugins = { enabled: false, items: [] }; }
+  renderPluginNav();
+  const d = pluginById(pluginDock.id);
+  if (pluginDock.id && (!d?.active || d.version !== pluginDock.version)) removeDock();
+  return state.plugins;
+}
+
+function renderPluginNav() {
+  const box = $('#nav-plugins');
+  const items = state.plugins?.enabled ? state.plugins.items.filter((p) => p.active) : [];
+  box.hidden = !items.length;
+  // Knopf + Liste: Designs mit Menue am oberen Rand (Lumen) zeigen die Liste als Dropdown, alle anderen offen
+  box.classList.toggle('single', items.length === 1);
+  box.innerHTML = `<button class="nav nav-plugins-btn" aria-haspopup="true" aria-expanded="false" aria-controls="nav-plugins-list"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label"></span><svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><div class="nav-plugins-list" id="nav-plugins-list">${items.map((p) => `<button class="nav nav-plugin" data-view="plugin:${esc(p.id)}" title="${esc(p.description || p.name)}"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label">${esc(p.name)}${p.source === 'dev' ? ' <span class="plugin-tag">DEV</span>' : ''}</span></button>`).join('')}</div>`;
+  box.querySelector('.nav-plugins-btn').onclick = () => openPluginMenu(!box.classList.contains('open'));
+  openPluginMenu(false);
+  box.querySelectorAll('.nav-plugin').forEach((b) => {
+    b.onclick = () => show(b.dataset.view);
+    b.classList.toggle('active', b.dataset.view === state.view);
+  });
+  syncPluginMenu();
+  if (state.view.startsWith('plugin:') && !items.some((p) => `plugin:${p.id}` === state.view)) show('settings');
+}
+
+// Der Knopf des Dropdowns zeigt das gerade offene Plugin
+function syncPluginMenu() {
+  const btn = $('.nav-plugins-btn');
+  if (!btn) return;
+  const p = state.view.startsWith('plugin:') ? pluginById(state.view.slice(7)) : null;
+  btn.classList.toggle('active', !!p);
+  btn.querySelector('.nav-label').textContent = p ? p.name : t('Plugins');
+}
+
+// Store und Plugin-Bereiche liegen als Fensterelemente UEBER der Oberflaeche - solange das Dropdown offen ist, weg damit
+function openPluginMenu(on) {
+  const box = $('#nav-plugins');
+  if (box.classList.contains('open') === on) return;
+  box.classList.toggle('open', on);
+  box.querySelector('.nav-plugins-btn')?.setAttribute('aria-expanded', String(on));
+  syncPluginArea();
+  if (state.view === 'store' || state.view === 'account') {
+    if (on) call('store_hide', state.view).catch(() => {});
+    else { const r = storeRect(); if (r) call('store_show', null, r, state.view).catch(() => {}); }
+  }
+}
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#nav-plugins')) openPluginMenu(false); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || !$('#nav-plugins').classList.contains('open')) return;
+  openPluginMenu(false);
+  $('.nav-plugins-btn')?.focus();
+});
+window.addEventListener('blur', () => openPluginMenu(false)); // Klick in einen Plugin-Rahmen
+
+function renderPlugin(id) {
+  const p = pluginById(id);
+  pluginFrame.id = null;
+  pluginFrame.el = null;
+  pluginFrame.area = null;
+  syncPluginArea();
+  if (!p || !p.active || !state.plugins.origin) {
+    $('#meta').textContent = '';
+    $('#content').innerHTML = `<p class="empty">${esc(t('Dieses Plugin ist nicht aktiv.'))}</p>`;
+    return;
+  }
+  $('#meta').textContent = p.source === 'dev' ? t('Entwicklung – von niemandem geprüft')
+    : `${t(p.tier === 'official' ? 'Offizielles Plugin' : 'Community-Plugin')} · ${p.author} · v${p.version}`;
+  const path = p.entry.split('/').map(encodeURIComponent).join('/');
+  const src = `${state.plugins.origin}/p/${encodeURIComponent(p.id)}/${path}`;
+  $('#content').innerHTML = `<iframe class="plugin-frame" sandbox="allow-scripts" referrerpolicy="no-referrer"
+    allow="${PLUGIN_ALLOW}" src="${esc(src)}" title="${esc(p.name)}"></iframe>`;
+  const el = $('#content .plugin-frame');
+  pluginFrame.id = p.id;
+  pluginFrame.el = el;
+  fitPlugin();
+  if (isOfficialNative(p) && p.permissions.native.dock) ensureDock(p);
+  el.addEventListener('load', () => {
+    pluginInit(el, p);
+    requestAnimationFrame(() => el.classList.add('ready'));
+  });
+}
+
+function pluginInit(el, p) {
+  el.contentWindow?.postMessage({ siccora: 1, type: 'init', theme: pluginTheme(),
+    info: { lang: LANG, plugin: { id: p.id, name: p.name, version: p.version } } }, '*');
+}
+
+// --- Offizielle Plugins: Leiste am unteren Rand und eigener Fensterbereich (z. B. Musik) ---
+const isOfficialNative = (p) => p?.tier === 'official' && !!p.permissions.native;
+const pluginDock = { id: null, el: null, version: null, height: 0 };
+const dockHeight = () => (document.body.classList.contains('has-dock') ? pluginDock.height : 0);
+
+function ensureDock(p) {
+  if (pluginDock.id === p.id && pluginDock.el?.isConnected) return;
+  removeDock();
+  const box = document.createElement('div');
+  box.id = 'plugin-dock';
+  const el = document.createElement('iframe');
+  el.className = 'plugin-frame';
+  el.setAttribute('sandbox', 'allow-scripts');
+  el.referrerPolicy = 'no-referrer';
+  el.allow = PLUGIN_ALLOW;
+  el.title = p.name;
+  el.addEventListener('load', () => { pluginInit(el, p); el.classList.add('ready'); });
+  el.src = `${state.plugins.origin}/p/${encodeURIComponent(p.id)}/${p.permissions.native.dock.split('/').map(encodeURIComponent).join('/')}`;
+  box.append(el);
+  document.body.append(box);
+  Object.assign(pluginDock, { id: p.id, el, version: p.version, height: 0 });
+}
+
+function removeDock() {
+  $('#plugin-dock')?.remove();
+  Object.assign(pluginDock, { id: null, el: null, version: null, height: 0 });
+  syncDock();
+}
+
+// auf der eigenen Seite des Plugins ist die Leiste ueberfluessig
+function syncDock() {
+  const on = !!pluginDock.id && pluginDock.height > 0 && state.view !== `plugin:${pluginDock.id}`;
+  const box = $('#plugin-dock');
+  const main = document.querySelector('main');
+  if (box) {
+    const r = main.getBoundingClientRect();
+    box.style.cssText = `left:${r.left}px;width:${r.width}px;height:${pluginDock.height}px`;
+  }
+  document.documentElement.style.setProperty('--dock-h', `${on ? pluginDock.height : 0}px`);
+  if (document.body.classList.contains('has-dock') === on) return;
+  document.body.classList.toggle('has-dock', on);
+  window.dispatchEvent(new Event('resize')); // Store-Bereich und Plugin-Seite passen sich an
+}
+window.addEventListener('resize', syncDock);
+new ResizeObserver(syncDock).observe(document.querySelector('main'));
+
+// Der Bereich liegt als echtes Fensterelement UEBER der Oberflaeche - deshalb weg damit, sobald die Seite
+// verlassen wird oder ein Dialog aufgeht. Meldungen nacheinander, damit die letzte auch zuletzt ankommt.
+const areaSync = { sent: '', id: null, queue: Promise.resolve() };
+function syncPluginArea() {
+  const { el, id, area } = pluginFrame;
+  let rect = null;
+  if (area && el?.isConnected && state.view === `plugin:${id}` && !document.querySelector('.overlay:not([hidden]), #nav-plugins.open')) {
+    const f = el.getBoundingClientRect();
+    const m = document.querySelector('main').getBoundingClientRect();
+    const left = Math.max(f.left, f.left + area.x, m.left);
+    const top = Math.max(f.top, f.top + area.y, m.top);
+    const right = Math.min(f.right, f.left + area.x + area.w, m.right);
+    const bottom = Math.min(f.bottom, f.top + area.y + area.h, m.bottom);
+    const k = window.devicePixelRatio || 1;
+    if (right - left > 40 && bottom - top > 40) rect = { x: Math.round(left * k), y: Math.round(top * k), w: Math.round((right - left) * k), h: Math.round((bottom - top) * k) };
+  }
+  const send = (pid, r) => { areaSync.queue = areaSync.queue.then(() => call('plugin_area', pid, r)).catch(() => {}); };
+  const now = rect ? JSON.stringify([id, rect]) : '';
+  if (now === areaSync.sent) return;
+  if (areaSync.id && areaSync.id !== id) send(areaSync.id, null);
+  if (rect) send(id, rect); else if (areaSync.id === id) send(id, null);
+  areaSync.sent = now;
+  areaSync.id = rect ? id : null;
+}
+window.addEventListener('resize', () => requestAnimationFrame(syncPluginArea));
+document.querySelector('main').addEventListener('scroll', syncPluginArea, { passive: true });
+new MutationObserver(syncPluginArea).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+// anderes Design oder andere Sprache: die Leiste wird nicht neu geladen, also Farben nachreichen
+new MutationObserver(() => setTimeout(() => {
+  const p = pluginById(pluginDock.id);
+  if (p) pluginInit(pluginDock.el, p);
+  syncDock();
+}, 400)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'lang'] });
+
+// ruft der Launcher (plugin_native) auf: Nachricht aus dem Python-Teil an die eigenen Rahmen
+function pluginEvent(id, data) {
+  for (const f of [pluginFrame, pluginDock]) if (f.id === id && f.el?.isConnected) f.el.contentWindow?.postMessage({ siccora: 1, type: 'event', data }, '*');
+}
+
+window.addEventListener('message', async (e) => {
+  const from = [pluginFrame, pluginDock].find((f) => f.el?.isConnected && f.el.contentWindow === e.source);
+  if (!from || e.origin !== 'null') return;
+  const m = e.data;
+  if (!m || m.siccora !== 1 || !Number.isInteger(m.id) || typeof m.method !== 'string') return;
+  const p = pluginById(from.id);
+  const target = e.source;
+  const reply = (ok, val) => target.postMessage({ siccora: 1, id: m.id, ok, [ok ? 'result' : 'error']: val }, '*');
+  try { reply(true, await pluginRequest(p, m.method, Array.isArray(m.args) ? m.args.slice(0, 5) : [], from)); }
+  catch (err) { reply(false, err.message || t('Fehler')); }
+});
+
+async function pluginRequest(p, method, args, from) {
+  if (!p || !p.active) throw new Error(t('Plugin ist nicht aktiv.'));
+  if (method === 'area' || method === 'dock' || method === 'page.show') {
+    if (!isOfficialNative(p) || from !== (method === 'area' ? pluginFrame : pluginDock)) throw new Error(t('Unbekannte Anfrage: {name}', { name: method }));
+    if (method === 'area') {
+      const r = args[0];
+      pluginFrame.area = r && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(r[k])) ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
+      syncPluginArea();
+    } else if (method === 'dock') {
+      pluginDock.height = args[0] > 0 ? Math.min(96, Math.max(48, Math.round(args[0]))) : 0;
+      syncDock();
+    } else await show(`plugin:${p.id}`);
+    return true;
+  }
+  if (method === 'notify') {
+    if (!p.permissions.notify) throw new Error(t('Dieses Plugin darf keine Hinweise anzeigen.'));
+    if (Date.now() - pluginFrame.lastNotify < 3000) return false; // kein Dauerfeuer
+    pluginFrame.lastNotify = Date.now();
+    toast(`${p.name}: ${String(args[0] ?? '').slice(0, 200)}`);
+    return true;
+  }
+  // Webseite im Browser oeffnen: nie von selbst - der Nutzer sieht jedes Mal die ganze Adresse und bestaetigt
+  if (method === 'open') {
+    let u = null;
+    try { u = new URL(String(args[0])); } catch { /* ungueltig */ }
+    if (!u || u.protocol !== 'https:' || u.username || u.password || u.href.length > 300) throw new Error(t('Plugins dürfen nur https-Seiten öffnen.'));
+    if (pluginFrame.asking || !$('#askdlg').hidden) throw new Error(t('Es ist schon eine Abfrage offen.'));
+    if (Date.now() - (pluginFrame.lastOpen || 0) < 3000) return false; // kein Dauerfeuer
+    pluginFrame.asking = true;
+    try {
+      const answer = askConfirm(t('„{plugin}“ möchte eine Webseite öffnen\n\n{url}\n\nSie öffnet sich in deinem Browser.', { plugin: p.name, url: u.href }), { ok: 'Öffnen' });
+      $('#ask-cancel').focus(); // ein Enter, das fuer das Plugin gedacht war, oeffnet nichts
+      if (!await answer) return false;
+      await call('open_url', u.href);
+      return true;
+    } finally { pluginFrame.asking = false; pluginFrame.lastOpen = Date.now(); }
+  }
+  if (method === 'secret.request') {
+    const spec = p.permissions.secrets.find((s) => s.name === args[0]);
+    if (!spec) throw new Error(t('Dieses Plugin hat kein Recht auf „{name}“.', { name: String(args[0]).slice(0, 40) }));
+    if (pluginFrame.asking || !$('#askdlg').hidden) throw new Error(t('Es ist schon eine Abfrage offen.'));
+    pluginFrame.asking = true;
+    try {
+      const value = await askConfirm(t('„{plugin}“ braucht: {label}\n\nDer Wert wird verschlüsselt in Windows gespeichert. Das Plugin bekommt ihn nie zu sehen – der Launcher sendet ihn nur an: {domains}',
+        { plugin: p.name, label: spec.label, domains: spec.domains.join(', ') }), { ok: 'Speichern', input: { value: '', maxLength: 4096, secret: true } });
+      if (value === null || !value.trim()) return false;
+      await call('plugin_secret_set', p.id, spec.name, value);
+      return true;
+    } finally { pluginFrame.asking = false; }
+  }
+  if (method === 'folder.pick') {
+    const f = p.permissions.folder;
+    if (!f) throw new Error(t('Dieses Plugin hat kein Recht auf Ordnerzugriff.'));
+    if (pluginFrame.asking || !$('#askdlg').hidden) throw new Error(t('Es ist schon eine Abfrage offen.'));
+    pluginFrame.asking = true;
+    try {
+      const net = p.permissions.network.length ? `\n\n⚠ ${t('Dieses Plugin darf auch ins Internet ({hosts}). Es könnte Dateien aus dem Ordner dorthin senden.', { hosts: p.permissions.network.join(', ') })}` : '';
+      const ok = await askConfirm(t('„{plugin}“ möchte auf einen Ordner zugreifen\n\nDu wählst gleich selbst den Ordner. Das Plugin darf darin {what} – nur Dateien vom Typ: {types}. Alles außerhalb bleibt unerreichbar. Die Freigabe gilt, bis du den Launcher schließt.',
+        { plugin: p.name, what: t(f.access === 'readwrite' ? 'lesen und schreiben (Überschriebenes landet im Papierkorb)' : 'nur lesen'), types: f.types.join(', ') }) + net,
+      { ok: 'Ordner wählen' });
+      if (!ok) return null;
+      const r = await call('plugin_folder_pick', p.id);
+      return r.cancelled ? null : r;
+    } finally { pluginFrame.asking = false; }
+  }
+  if (method === 'files.pick') {
+    const f = p.permissions.folder;
+    if (!f) throw new Error(t('Dieses Plugin hat kein Recht auf Ordnerzugriff.'));
+    if (pluginFrame.asking || !$('#askdlg').hidden) throw new Error(t('Es ist schon eine Abfrage offen.'));
+    const outSub = typeof args[0] === 'string' && /^_[A-Za-z0-9_-]{1,30}$/.test(args[0]) && f.access === 'readwrite' ? args[0] : null;
+    pluginFrame.asking = true;
+    try {
+      const net = p.permissions.network.length ? `\n\n⚠ ${t('Dieses Plugin darf auch ins Internet ({hosts}). Es könnte Dateien aus dem Ordner dorthin senden.', { hosts: p.permissions.network.join(', ') })}` : '';
+      const out = outSub ? `\n\n${t('Ergebnisse speichert es im Unterordner „{sub}“ neben den Dateien.', { sub: outSub })}` : '';
+      const ok = await askConfirm(t('„{plugin}“ möchte Dateien öffnen\n\nDu wählst gleich selbst eine oder mehrere Dateien (Typ: {types}). Das Plugin darf nur diese lesen. Die Freigabe gilt, bis du den Launcher schließt.',
+        { plugin: p.name, types: f.types.join(', ') }) + out + net, { ok: 'Dateien wählen' });
+      if (!ok) return null;
+      const r = await call('plugin_files_pick', p.id, outSub);
+      return r.cancelled ? null : r;
+    } finally { pluginFrame.asking = false; }
+  }
+  return (await call('plugin_call', p.id, method, args)).result;
+}
+
+function pluginRights(perm) {
+  const out = [];
+  for (const h of perm.network) out.push(t('mit {host} kommunizieren', { host: h }));
+  for (const s of perm.secrets) out.push(t('dich nach „{label}“ fragen – wird verschlüsselt gespeichert und nur an {domains} gesendet', { label: s.label, domains: s.domains.join(', ') }));
+  if (perm.storage) out.push(t('eigene Einstellungen speichern (höchstens 1 MB)'));
+  if (perm.notify) out.push(t('kurze Hinweise im Launcher anzeigen'));
+  if (perm.native) out.push(`⚠ ${t('Programme auf deinem PC ausführen – mit vollen Rechten: {does}', { does: perm.native.does })}`);
+  if (perm.folder) {
+    out.push(t(perm.folder.access === 'readwrite'
+      ? 'in einem Ordner, den du jeweils selbst auswählst, Dateien lesen und schreiben (nur {types}; Überschriebenes landet im Papierkorb)'
+      : 'in einem Ordner, den du jeweils selbst auswählst, Dateien lesen (nur {types})', { types: perm.folder.types.join(', ') }));
+    if (perm.network.length) out.push(`⚠ ${t('Achtung: Ordner- und Internetzugriff zusammen – Dateien könnten an {hosts} gesendet werden', { hosts: perm.network.join(', ') })}`);
+  }
+  return out.length ? out : [t('nichts außer sich selbst anzeigen')];
+}
+
+const PLUGIN_STATUS = {
+  tampered: 'Wurde außerhalb des Launchers verändert und ist deshalb gesperrt. Bitte neu installieren.',
+  invalid: 'Fehlerhaft: {problem}',
+  devoff: 'Entwicklermodus ist aus – dieses Plugin wird nicht geladen.',
+  blocked: 'Von Siccora Studio gesperrt: {problem}',
+};
+
+function pluginSettingsHtml(s, setting) {
+  if (state.plugins?.unsupported) {
+    return `<div><p class="help">${esc(t('Plugins sind hier ausgeschaltet: Der Schutz, der Plugins vom Launcher trennt, ließ sich in dieser Umgebung nicht einrichten.'))}</p></div>`;
+  }
+  const st = state.plugins || { enabled: false, items: [] };
+  const rows = st.items.map((p) => `<div class="plugin-row${p.active ? '' : ' off'}">
+      <div class="plugin-main">
+        <div class="plugin-name">${esc(p.name)} <span class="plugin-ver">v${esc(p.version)}</span>
+          ${p.source !== 'dev' && p.tier !== 'official' && p.review ? reviewTag(p.review).trim()
+    : `<span class="plugin-tag${p.tier === 'official' ? ' official' : ''}">${esc(p.source === 'dev' ? 'DEV' : t(p.tier === 'official' ? 'Offiziell' : 'Community'))}</span>`}</div>
+        <div class="help">${esc(t('von {author}', { author: p.author }))}${p.description ? ` · ${esc(p.description)}` : ''}</div>
+        <div class="help">${esc(t('Darf:'))} ${pluginRights(p.permissions).map(esc).join(' · ')}</div>
+        ${PLUGIN_STATUS[p.status] ? `<div class="bad-text">${esc(t(PLUGIN_STATUS[p.status], { problem: p.problem || '' }))}</div>` : ''}
+      </div>
+      <div class="plugin-actions">
+        ${p.status === 'ok' ? `<button class="btn ghost small" data-plugin-toggle="${esc(p.id)}" data-on="${p.enabled ? '' : '1'}">${esc(t(p.enabled ? 'Ausschalten' : 'Einschalten'))}</button>` : ''}
+        <button class="btn danger small" data-plugin-remove="${esc(p.id)}" data-name="${esc(p.name)}" data-dev="${p.source === 'dev' ? '1' : ''}">${esc(t('Entfernen'))}</button>
+      </div></div>`).join('');
+  return `<div>
+    ${setting('Plugins verwenden (experimentell)', 'Funktionen anderer Entwickler. Plugins laufen abgeschottet und dürfen nur, was du erlaubst.',
+      `<label class="switch"><input type="checkbox" data-setting="pluginsEnabled" ${s.pluginsEnabled ? 'checked' : ''}><span></span></label>`)}
+    ${s.pluginsEnabled ? `${setting('Entwicklermodus', 'Ungepackte Plugins direkt aus einem Ordner laden – für Plugin-Entwickler.',
+      `<label class="switch"><input type="checkbox" data-setting="pluginDevMode" ${s.pluginDevMode ? 'checked' : ''}><span></span></label>`)}
+    <div class="tabs plugin-panes" role="tablist">
+      <button class="tab${state.pluginPane === 'installed' ? ' active' : ''}" role="tab" data-plugin-pane="installed">${esc(t('Installiert'))} (${st.items.length})</button>
+      <button class="tab${state.pluginPane === 'discover' ? ' active' : ''}" role="tab" data-plugin-pane="discover">${esc(t('Entdecken'))}${catalogUpdates() ? ` (${catalogUpdates()})` : ''}</button>
+    </div>
+    ${state.pluginPane === 'discover' ? catalogHtml() : `<div class="plugin-buttons">
+      <button class="btn small" data-plugin-install="1">${esc(t('Plugin-Datei installieren …'))}</button>
+      ${s.pluginDevMode ? `<button class="btn ghost small" data-plugin-dev="1">${esc(t('Ordner laden …'))}</button>
+        <button class="btn ghost small" data-plugin-pack="1">${esc(t('Plugin-Datei erstellen …'))}</button>` : ''}
+    </div>
+    ${rows || `<p class="help">${esc(t('Noch keine Plugins installiert. Im Reiter „Entdecken“ findest du geprüfte Plugins – oder du installierst eine .scplugin-Datei.'))}</p>`}`}` : ''}
+    ${setting('Eigene Plugins schreiben', 'Schritt für Schritt: das erste Plugin, alle Möglichkeiten und Grenzen, testen und veröffentlichen.',
+      `<button class="btn ghost small" data-guide="plugins">${esc(t('Anleitung'))}</button>`)}
+  </div>`;
+}
+
+// --- Anleitungen (Designs, Plugins): HTML aus ui/guides, gebaut aus docs/ - dieselben Texte wie auf der Webseite ---
+const SITE = 'https://launcher.siccora.com';
+let guideName = null;
+async function openGuide(name) {
+  const r = await call('guide', name, LANG);
+  if (r.error) return toast(r.error);
+  const dlg = $('#guidedlg'), body = $('#guide-body');
+  if (dlg.hidden) dlg.returnFocus = document.activeElement;
+  guideName = name;
+  body.innerHTML = r.html;  // aus dem Programmordner, vom Bauskript maskiert
+  $('#guide-title').textContent = body.querySelector('h1').textContent;
+  body.querySelector('h1').remove();
+  body.lang = LANG === 'de' ? 'de' : 'en';
+  $('#guide-toc').innerHTML = [...body.querySelectorAll('h2')].map((h) => `<a href="#${esc(h.id)}">${esc(h.textContent)}</a>`).join('');
+  dlg.hidden = false;
+  body.scrollTop = 0;
+  body.focus({ preventScroll: true });
+}
+function closeGuide() {
+  const dlg = $('#guidedlg');
+  if (dlg.hidden) return;
+  dlg.hidden = true;
+  $('#guide-body').innerHTML = '';
+  dlg.returnFocus?.focus?.();
+}
+$('#guide-close').onclick = closeGuide;
+$('#guide-web').onclick = () => call('open_url', `${SITE}/guides/${guideName}/`);
+$('#guidedlg').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeGuide(); });
+// Links nie im Launcher-Fenster selbst oeffnen: Sprungmarken scrollen, die andere Anleitung geht hier auf, alles andere im Browser
+$('#guidedlg').addEventListener('click', (e) => {
+  const a = e.target.closest('a');
+  if (!a) return;
+  e.preventDefault();
+  const href = a.getAttribute('href');
+  const other = href.match(/^https:\/\/launcher\.siccora\.com\/guides\/(designs|plugins)\/$/);
+  if (href.startsWith('#')) $('#guide-body').querySelector(`[id="${CSS.escape(href.slice(1))}"]`)?.scrollIntoView({ block: 'start' });
+  else if (other) openGuide(other[1]);
+  else call('open_url', href);
+});
+
+async function installPlugin() {
+  const r = await call('plugin_choose_package');
+  if (r.cancelled) return;
+  await confirmPluginInstall(r);
+}
+
+// Pruefstufe aus dem Katalog als kleines Abzeichen
+function reviewTag(review) {
+  if (review === 'siccora') return ` <span class="plugin-tag official" title="${esc(t('Hat alle automatischen Prüfungen bestanden und wurde zusätzlich von Siccora Studio angesehen.'))}">${esc(t('Von Siccora geprüft'))}</span>`;
+  if (review === 'official') return ` <span class="plugin-tag official" title="${esc(t('Von Siccora Studio selbst entwickelt und signiert.'))}">${esc(t('Offiziell'))}</span>`;
+  if (review === 'auto') return ` <span class="plugin-tag" title="${esc(t('Hat alle automatischen Prüfungen des Katalogs bestanden.'))}">${esc(t('Automatisch geprüft'))}</span>`;
+  return '';
+}
+
+const catalogUpdates = () => (state.catalog?.items || []).filter((i) => i.state === 'update').length;
+
+async function loadCatalog(force = false) {
+  state.catalogBusy = true;
+  try { state.catalog = await call('plugin_catalog', force); }
+  catch (err) { state.catalog = { status: 'error', error: err.message, items: [] }; }
+  state.catalogBusy = false;
+  if (state.view === 'settings' && state.settingsTab === 'plugins') render();
+}
+
+const CATALOG_EMPTY = {
+  unavailable: 'Der Plugin-Katalog ist noch nicht verfügbar. Bis dahin kannst du Plugin-Dateien (.scplugin) direkt installieren.',
+  revoked: 'Der Plugin-Katalog ist aus Sicherheitsgründen abgeschaltet. Deine installierten Plugins bleiben erhalten.',
+  missing: 'Im Katalog sind noch keine Plugins.',
+  offline: 'Der Katalog konnte nicht geladen werden. Besteht eine Internetverbindung?',
+};
+
+function catalogHtml() {
+  const c = state.catalog;
+  if (!c) { if (!state.catalogBusy) loadCatalog(); return `<p class="loading">${esc(t('Lade …'))}</p>`; }
+  const bar = `<div class="plugin-buttons catalog-bar">
+      <input type="search" class="catalog-search" data-catalog-search placeholder="${esc(t('Plugins durchsuchen …'))}" value="${esc(state.catalogQuery || '')}">
+      <button class="btn ghost small" data-catalog-refresh="1" ${state.catalogBusy ? 'disabled' : ''}>${esc(t(state.catalogBusy ? 'Lade …' : 'Aktualisieren'))}</button>
+    </div>
+    <p class="help catalog-note">${esc(t('Alle Plugins hier sind geprüft und dürfen nur, was du beim Installieren bestätigst. Plugins anderer Entwickler laufen abgeschottet.'))}${c.status === 'stale' ? ` ${esc(t('(Offline – zuletzt geladener Stand.)'))}` : ''}</p>`;
+  if (c.status === 'error') return `${bar}<p class="bad-text">${esc(c.error)}</p>`;
+  if (!c.items.length) return `${['unavailable', 'revoked'].includes(c.status) ? '' : bar}<p class="help">${esc(t(CATALOG_EMPTY[c.status] || CATALOG_EMPTY.missing))}</p>`;
+  const rows = c.items.map((p) => {
+    let action;
+    if (p.state === 'blocked') action = `<span class="bad-text">${esc(t('Gesperrt'))}</span>`;
+    else if (!p.compatible) action = `<span class="help">${esc(t('Braucht Launcher {v}', { v: p.minLauncher }))}</span>`;
+    else if (p.state === 'installed') action = `<span class="help">${esc(t('Installiert'))}</span>`;
+    else if (p.state === 'dev') action = `<span class="help">${esc(t('Als Entwicklungs-Plugin geladen'))}</span>`;
+    else action = `<button class="btn small" data-catalog-install="${esc(p.id)}">${esc(p.state === 'update' ? t('Auf {v} aktualisieren', { v: p.version }) : t('Installieren'))}</button>`;
+    const size = p.size < 1048576 ? `${Math.max(1, Math.round(p.size / 1024))} KB` : `${(p.size / 1048576).toFixed(1)} MB`;
+    const hay = `${p.name} ${p.author} ${p.description}`.toLowerCase();
+    const hit = (state.catalogQuery || '').toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+    return `<div class="plugin-row" data-search="${esc(hay)}"${hit ? '' : ' hidden'}>
+      <div class="plugin-main">
+        <div class="plugin-name">${esc(p.name)} <span class="plugin-ver">v${esc(p.version)}</span>${reviewTag(p.review)}</div>
+        <div class="help">${esc(t('von {author}', { author: p.author }))} · ${size}${p.description ? ` · ${esc(p.description)}` : ''}</div>
+        <div class="help">${esc(t('Darf:'))} ${pluginRights(p.permissions).map(esc).join(' · ')}</div>
+        ${p.state === 'update' ? `<div class="help">${esc(t('Installiert ist {v}.', { v: p.installedVersion }))}</div>` : ''}
+      </div>
+      <div class="plugin-actions">${action}</div></div>`;
+  }).join('');
+  return `${bar}<div class="catalog-list">${rows}</div><p class="help catalog-none" hidden>${esc(t('Nichts gefunden.'))}</p>`;
+}
+
+function filterCatalog(q) {
+  state[state.settingsTab === 'look' ? 'designQuery' : 'catalogQuery'] = q;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  document.querySelectorAll('.catalog-list [data-search]').forEach((row) => {
+    const hit = words.every((w) => row.dataset.search.includes(w));
+    row.hidden = !hit;
+    shown += hit;
+  });
+  const none = document.querySelector('.catalog-none');
+  if (none) none.hidden = shown > 0;
+}
+
+async function installFromCatalog(b) {
+  b.disabled = true;
+  b.textContent = t(state.view === 'home' ? 'Lade …' : 'Wird geladen und geprüft …');
+  try {
+    const r = await call('plugin_catalog_prepare', b.dataset.catalogInstall);
+    if (await confirmPluginInstall(r)) await loadCatalog();
+  } catch (err) {
+    if (err.message) await askConfirm(`${t('Plugin nicht installiert.')}\n\n${err.message}`, { cancel: '' });
+  } finally {
+    if (b.isConnected || state.view === 'home') render();
+  }
+}
+
+async function confirmPluginInstall(r) {
+  const m = r.manifest;
+  const head = r.update ? t('„{name}“ von {old} auf {new} aktualisieren?', { name: m.name, old: r.oldVersion, new: m.version })
+    : t('Plugin „{name}“ installieren?', { name: m.name });
+  const scan = r.scan === 'clean' ? t('Windows Defender hat nichts gefunden.')
+    : t(r.tier === 'official' ? 'Windows Defender war nicht verfügbar.' : 'Windows Defender war nicht verfügbar. Die Abschottung schützt trotzdem.');
+  const more = r.newRights?.length ? `\n\n${t('Achtung: Diese Version möchte mehr Rechte als die bisherige.')}` : '';
+  const warn = m.warnings?.length ? `\n\n${t('Die Prüfung hat Auffälligkeiten gefunden:')}\n${m.warnings.map((w) => `• ${w}`).join('\n')}` : '';
+  const ok = await askConfirm(`${head}\n\n${t('Von {author} · Version {version}', { author: m.author, version: m.version })}${m.description ? `\n${m.description}` : ''}`
+    + `\n\n${t(r.tier === 'official' ? 'Offizielles Plugin – von Siccora Studio signiert und unverändert. Es darf:'
+      : r.review === 'siccora' ? 'Aus dem Plugin-Katalog – automatisch und von Siccora Studio geprüft. Es läuft abgeschottet und darf nur:'
+        : r.review === 'auto' ? 'Aus dem Plugin-Katalog – automatisch geprüft. Es läuft abgeschottet und darf nur:'
+          : 'Community-Plugin – nicht vom Siccora Launcher geprüft. Es läuft abgeschottet und darf nur:')}\n${pluginRights(m.permissions).map((x) => `• ${x}`).join('\n')}${more}${warn}\n\n${scan}`,
+  { ok: r.update ? 'Aktualisieren' : 'Installieren' });
+  if (!ok) return false;
+  await call('plugin_install', r.token);
+  await loadPlugins();
+  toast(t('Plugin installiert.'));
+  if (state.view === 'settings') show('settings');
+  return true;
+}
+
+// Entwicklermodus: Plugin-Ordner pruefen und als .scplugin-Datei speichern
+async function packPlugin() {
+  let r;
+  try { r = await call('plugin_pack_prepare'); }
+  catch (err) { if (err.message) await askConfirm(`${t('Plugin-Datei nicht erstellt.')}\n\n${err.message}`, { cancel: '' }); return; }
+  if (r.cancelled) return;
+  const m = r.manifest;
+  const skipped = r.skippedCount ? `\n\n${t('Weggelassen, weil nur fürs Entwickeln gedacht:')} ${r.skipped.join(', ')}${r.skippedCount > r.skipped.length ? ' …' : ''}` : '';
+  const check = r.warnings.length
+    ? `${t('Die Prüfung hat Auffälligkeiten gefunden:')}\n${r.warnings.map((w) => `• ${w}`).join('\n')}\n${t('Wer das Plugin installiert, sieht diese Hinweise ebenfalls.')}`
+    : t('Prüfung bestanden: keine Auffälligkeiten gefunden.');
+  if (!(await askConfirm(`${t('Plugin-Datei für „{name}“ erstellen?', { name: m.name })}\n\n${t('Version {version} · Rechte:', { version: m.version })}\n${pluginRights(m.permissions).map((x) => `• ${x}`).join('\n')}`
+    + `\n\n${check}${skipped}\n\n${t('Gespeichert wird: {path}', { path: r.target })}`,
+  { ok: r.warnings.length ? 'Trotzdem erstellen' : 'Erstellen' }))) return;
+  let w;
+  try { w = await call('plugin_pack_write', r.token); }
+  catch (err) { await askConfirm(`${t('Plugin-Datei nicht erstellt.')}\n\n${err.message}`, { cancel: '' }); return; }
+  if (await askConfirm(`${t('Plugin-Datei erstellt.')}\n\n${w.path}\n${w.size < 1048576 ? `${Math.max(1, Math.round(w.size / 1024))} KB` : `${(w.size / 1048576).toFixed(1)} MB`}`, { ok: 'Ordner öffnen', cancel: 'Schließen' })) {
+    await call('open_folder', w.path.replace(/[\\/][^\\/]*$/, ''));
+  }
+}
+
+// --- Design-Katalog (Aussehen -> Entdecken) ----------------------------------
+const designUpdates = () => (state.designs?.items || []).filter((i) => i.state === 'update').length;
+
+async function loadDesigns(force = false) {
+  state.designsBusy = true;
+  try { state.designs = await call('design_catalog', force); }
+  catch (err) { state.designs = { status: 'error', error: err.message, items: [] }; }
+  state.designsBusy = false;
+  if (state.view === 'settings' && state.settingsTab === 'look') render();
+}
+
+const DESIGNS_EMPTY = {
+  unavailable: 'Der Design-Katalog ist noch nicht verfügbar. Bis dahin kannst du Design-Dateien (.scdesign) direkt installieren.',
+  revoked: 'Der Design-Katalog ist aus Sicherheitsgründen abgeschaltet. Deine installierten Designs bleiben erhalten.',
+  missing: 'Im Katalog sind noch keine Designs.',
+  offline: CATALOG_EMPTY.offline,
+};
+
+function designCatalogHtml(active) {
+  const c = state.designs;
+  if (!c) { if (!state.designsBusy) loadDesigns(); return `<p class="loading">${esc(t('Lade …'))}</p>`; }
+  const bar = `<div class="plugin-buttons catalog-bar">
+      <input type="search" class="catalog-search" data-catalog-search placeholder="${esc(t('Designs durchsuchen …'))}" aria-label="${esc(t('Designs durchsuchen …'))}" value="${esc(state.designQuery || '')}">
+      <button class="btn ghost small" data-designs-refresh="1" ${state.designsBusy ? 'disabled' : ''}>${esc(t(state.designsBusy ? 'Lade …' : 'Aktualisieren'))}</button>
+    </div>
+    <p class="help catalog-note">${esc(t('Alle Designs hier sind geprüft. Ein Design ändert nur das Aussehen und kann nichts aus dem Internet laden.'))}${c.status === 'stale' ? ` ${esc(t('(Offline – zuletzt geladener Stand.)'))}` : ''}</p>`;
+  if (c.status === 'error') return `${bar}<p class="bad-text">${esc(c.error)}</p>`;
+  if (!c.items.length) return `${['unavailable', 'revoked'].includes(c.status) ? '' : bar}<p class="help">${esc(t(DESIGNS_EMPTY[c.status] || DESIGNS_EMPTY.missing))}</p>`;
+  const words = (state.designQuery || '').toLowerCase().split(/\s+/).filter(Boolean);
+  let shown = 0;
+  const cards = c.items.map((d) => {
+    let action;
+    if (d.state === 'blocked') action = `<span class="bad-text">${esc(t('Gesperrt'))}</span>`;
+    else if (d.state === 'installed') action = d.id === active ? `<span class="help">${esc(t('Aktiv'))}</span>`
+      : `<button class="btn ghost small" data-theme-pick="${esc(d.id)}">${esc(t('Verwenden'))}</button>`;
+    else if (!d.compatible) action = `<span class="help">${esc(t('Braucht Launcher {v}', { v: d.minLauncher }))}</span>`;
+    else action = `<button class="btn small" data-design-install="${esc(d.id)}">${esc(d.state === 'update' ? t('Auf {v} aktualisieren', { v: d.version }) : t('Installieren'))}</button>`;
+    const hay = `${d.name} ${d.author} ${d.description}`.toLowerCase();
+    const hit = words.every((w) => hay.includes(w));
+    shown += hit;
+    return `<div class="design-card" data-search="${esc(hay)}"${hit ? '' : ' hidden'}>
+      <button class="design-shot" data-design-zoom="${esc(d.id)}" aria-label="${esc(t('Vorschau von „{name}“ vergrößern', { name: d.name }))}">${designShot(d.id)}</button>
+      <div class="design-info">
+        <div class="plugin-name">${esc(d.name)} <span class="plugin-ver">v${esc(d.version)}</span>${reviewTag(d.review)}</div>
+        <div class="help">${esc(t('von {author}', { author: d.author }))} · ${Math.max(1, Math.round(d.size / 1024))} KB</div>
+        ${d.description ? `<div class="help">${esc(d.description)}</div>` : ''}
+        <div class="design-action">${action}</div>
+      </div></div>`;
+  }).join('');
+  return `${bar}<div class="design-grid catalog-list">${cards}</div><p class="help catalog-none" ${shown ? 'hidden' : ''}>${esc(t('Nichts gefunden.'))}</p>`;
+}
+
+// Vorschaubilder: erst laden, wenn die Karte zu sehen ist. Das Backend prueft die Datei und liefert data:-Bilder.
+const designShot = (id) => {
+  const s = state.designShots[id];
+  return s?.image ? `<img src="${s.image}" alt="">` : `<span class="help">${esc(t(s?.failed ? 'Vorschau nicht verfügbar' : 'Lade …'))}</span>`;
+};
+// Kachel eines installierten Designs: mitgelieferte haben ein fertiges Bild, die aus dem Katalog bekommen das von dort.
+// Eigene Designs (und alles ohne Bild) behalten die gezeichnete Mini-Ansicht, die darunter liegt.
+const themeShot = (x) => {
+  const src = x.shot ? `previews/${encodeURIComponent(x.id)}.webp` : x.catalog ? state.designShots[x.id]?.image : '';
+  return src ? `<img src="${src}" alt="">` : '';
+};
+let shotObserver;
+function loadDesignShots() {
+  shotObserver?.disconnect();
+  shotObserver = new IntersectionObserver((seen) => {
+    for (const x of seen) {
+      const id = x.target.dataset.designZoom || x.target.dataset.themeShot;
+      if (!x.isIntersecting || state.designShots[id]) continue;
+      state.designShots[id] = {};
+      call('design_preview', id).then((r) => ({ image: r.image }), () => ({ failed: true })).then((r) => {
+        state.designShots[id] = r;
+        const el = document.querySelector(`[data-design-zoom="${CSS.escape(id)}"]`);
+        if (el) el.innerHTML = designShot(id);
+        const mini = document.querySelector(`[data-theme-shot="${CSS.escape(id)}"]`);
+        if (mini && r.image) mini.insertAdjacentHTML('afterbegin', `<img src="${r.image}" alt="">`);
+      });
+    }
+  }, { rootMargin: '200px' });
+  document.querySelectorAll('[data-design-zoom], [data-theme-shot]').forEach((el) => shotObserver.observe(el));
+}
+
+function zoomDesign(id) {
+  const d = state.designs.items.find((x) => x.id === id), shot = state.designShots[id];
+  if (!d || !shot?.image) return;
+  const dlg = $('#shotdlg');
+  dlg.returnFocus = id;
+  $('#shot-title').textContent = d.name;
+  $('#shot-img').src = shot.image;
+  dlg.hidden = false;
+  $('#shot-close').focus();
+}
+function closeShot() {
+  const dlg = $('#shotdlg');
+  if (dlg.hidden) return;
+  dlg.hidden = true;
+  $('#shot-img').removeAttribute('src');
+  document.querySelector(`[data-design-zoom="${CSS.escape(dlg.returnFocus)}"]`)?.focus();
+}
+$('#shot-close').onclick = closeShot;
+$('#shotdlg').addEventListener('click', (e) => { if (e.target.id === 'shotdlg') closeShot(); });
+$('#shotdlg').addEventListener('keydown', (e) => { if (e.key === 'Escape') closeShot(); });
+
+async function installDesign(b) {
+  const id = b.dataset.designInstall, update = state.designs.items.find((x) => x.id === id)?.state === 'update';
+  b.disabled = true;
+  b.textContent = t(state.view === 'home' ? 'Lade …' : 'Wird geladen und geprüft …');
+  try {
+    let res = await call('design_install', id);
+    if (res.exists) {
+      if (!(await askConfirm(t('Du hast ein eigenes Design mit der Kennung „{id}“.\n\nDurch das Design aus dem Katalog ersetzen? Deine Datei geht dabei verloren.', { id }), { ok: 'Ersetzen', danger: true }))) return;
+      res = await call('design_install', id, true);
+    }
+    state.themes = res.themes;
+    delete userCss[id];
+    // gleich verwenden, wie bei einer Datei - ein Update schaltet aber nicht auf ein anderes Design um
+    if (!update || id === document.documentElement.dataset.theme) await saveSetting({ theme: id });
+    toast(t('Design installiert.'));
+    await loadDesigns();
+  } catch (err) {
+    if (err.message) await askConfirm(`${t('Design nicht installiert.')}\n\n${err.message}`, { cancel: '' });
+  } finally {
+    if (b.isConnected || state.view === 'home') render();
+  }
+}
+
+// --- Eigene Designs installieren / entfernen --------------------------------
+async function themeAction(b) {
+  if (b.dataset.themeFolder !== undefined) { await call('open_themes_folder'); return; }
+  if (b.dataset.themeRemove) {
+    const id = b.dataset.themeRemove;
+    if (!(await askConfirm(t('Design „{name}“ entfernen?\n\nDie Datei wird aus deinem Designs-Ordner gelöscht. Danach ist wieder das Standard-Design aktiv.',
+      { name: themeName(themeInfo(id)) }), { ok: 'Entfernen', danger: true }))) return;
+    const res = await call('remove_theme', id);
+    state.themes = res.themes;
+    state.designs = null;
+    delete userCss[id];
+    state.settings = null;
+    applyTheme(res.theme, false);
+    toast(t('Design entfernt.'));
+    show('settings');
+    return;
+  }
+  let res = await call('install_theme');
+  if (res.cancelled) return;
+  if (res.exists) {
+    if (!(await askConfirm(t('Das Design „{name}“ ist schon installiert.\n\nDurch die neue Datei ersetzen?', { name: res.name }), { ok: 'Ersetzen' }))) return;
+    res = await call('install_theme', true);
+  }
+  state.themes = res.themes;
+  state.designs = null;
+  delete userCss[res.id];
+  await saveSetting({ theme: res.id });  // gleich verwenden - ohne Neustart
+  toast(t('Design installiert.'));
+}
+
 // --- Einstellungen speichern ---------------------------------------------
 async function saveSetting(changes) {
   const s = await call('save_settings', changes);
@@ -2343,20 +3332,24 @@ async function saveSetting(changes) {
     await refreshAccount();
   }
   if ('showGames' in changes) applyGamesVisibility(s.showGames);
-  if ('theme' in changes) document.documentElement.dataset.theme = s.theme;
-  if ('menuExpanded' in changes) document.documentElement.dataset.menu = s.menuExpanded ? 'open' : '';
+  if ('theme' in changes || 'menuExpanded' in changes) applyTheme(s.theme, s.menuExpanded);
   if ('useEpicVault' in changes) state.fab = null; // Fab-Liste mit/ohne Epic-Cache neu laden
+  if ('pluginsEnabled' in changes || 'pluginDevMode' in changes) await loadPlugins();
   toast(t('Gespeichert.'));
   if (state.view === 'settings') show('settings');
 }
 
 $('#content').addEventListener('change', (e) => { if (e.target.closest('[data-clean]')) updateCleanBar(); });
+// „Erweitert“ bleibt nach dem Speichern (Neuzeichnen) so offen, wie man es gelassen hat
+$('#content').addEventListener('toggle', (e) => { if (e.target.matches?.('.settings-advanced')) state.settingsAdv = e.target.open; }, true);
 $('#content').addEventListener('change', async (e) => {
   const el = e.target.closest('[data-setting]');
   if (!el) return;
   const value = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.dataset.setting === 'pluginDevMode' && value && !(await askConfirm(t('Entwicklermodus für Plugins einschalten?\n\nDamit lassen sich ungepackte Plugins direkt aus einem Ordner laden. Das ist nur für Plugin-Entwickler gedacht. Solche Plugins laufen genauso abgeschottet, sind aber als „DEV“ markiert und von niemandem geprüft. Lade nur Ordner, deren Inhalt du kennst.'),
+    { ok: 'Einschalten' }))) { el.checked = false; return; }
   const key = el.dataset.setting;
-  try { await saveSetting({ [key]: ['maxWorkers', 'speedLimit'].includes(key) ? Number(value) : (key === 'gameRunner' && !value ? null : value) }); }
+  try { await saveSetting({ [key]: ['maxWorkers', 'speedLimit'].includes(key) ? Number(value) : (['gameRunner', 'toolRunner'].includes(key) && !value ? null : value) }); }
   catch (err) { toast(err.message); show('settings'); }
 });
 
@@ -2379,8 +3372,13 @@ $('#content').addEventListener('click', async (e) => {
   if (b.dataset.more) { toggleMore(b); return; }
   if (b.classList.contains('more-item')) closeMoreMenus();
   try {
+    if (b.dataset.themeInstall !== undefined || b.dataset.themeRemove || b.dataset.themeFolder !== undefined) {
+      await themeAction(b);
+      return;
+    }
     if (b.dataset.folder) await call('open_folder', b.dataset.folder);
     else if (b.dataset.url?.startsWith('https://www.fab.com/')) openInStore('fab', b.dataset.url);
+    else if (b.dataset.guide) await openGuide(b.dataset.guide);
     else if (b.dataset.url) await call('open_url', b.dataset.url);
     else if (b.dataset.storeTab) {
       if (b.dataset.storeTab === state.storeTab) return;
@@ -2420,6 +3418,11 @@ $('#content').addEventListener('click', async (e) => {
     else if (b.dataset.linuxAdd) { await call('linux_engine_add'); renderLinuxEngines(); }
     else if (b.dataset.linuxImport) { const r = await call('linux_engine_import'); if (!r.cancelled) renderLinuxEngines(); }
     else if (b.dataset.linuxImportCancel) { await call('linux_engine_import_cancel'); renderLinuxEngines(); }
+    else if (b.dataset.protonGeInstall) {
+      await call('proton_ge_install');
+      renderProtonGe(true);
+    }
+    else if (b.dataset.protonGeCancel) { await call('proton_ge_cancel'); renderProtonGe(); }
     else if (b.dataset.linuxStart) { toast(t('Unreal Editor wird gestartet …')); await call('linux_engine_start', b.dataset.linuxStart); }
     else if (b.dataset.linuxDesktop) { await call('linux_engine_desktop', b.dataset.linuxDesktop, !!b.dataset.on); renderLinuxEngines(); }
     else if (b.dataset.linuxForget) {
@@ -2434,13 +3437,14 @@ $('#content').addEventListener('click', async (e) => {
     else if (b.dataset.checkUpdates) {
       state.checking = true;
       render();
-      try { await checkSelfUpdate(true); state.library = await call('check_updates', true); } finally { state.checking = false; render(); }
+      try { await Promise.all([checkSelfUpdate(true), checkCatalogs(true)]); state.library = await call('check_updates', true); } finally { state.checking = false; render(); }
     }
     else if (b.dataset.selfUpdate) openSelfUpdate();
     else if (b.dataset.goAsset) await goToAsset(b.dataset.goAsset);
     else if (b.dataset.goLocal) { state.fabTab = 'local'; await show('fab'); }
     else if (b.dataset.install) await startInstall(b.dataset.install);
     else if (b.dataset.update) await openPreview(b.dataset.update);
+    else if (b.dataset.fabPlugin) await installFabPlugin(b.dataset.fabPlugin);
     else if (b.dataset.fab) await openFab(b.dataset.fab);
     else if (b.dataset.options) await openOptions(b.dataset.options);
     else if (b.dataset.move) await openMove(b.dataset.move);
@@ -2507,6 +3511,10 @@ $('#content').addEventListener('click', async (e) => {
       show(b.dataset.toolStart);
     }
     else if (b.dataset.fabTab) { state.fabTab = b.dataset.fabTab; await render(); $('main').scrollTop = 0; }
+    else if (b.dataset.settingsTab) { state.settingsTab = b.dataset.settingsTab; await render(); $('main').scrollTop = 0; }
+    else if (b.dataset.themePick) {
+      if (b.dataset.themePick !== themeInfo(document.documentElement.dataset.theme).id) await saveSetting({ theme: b.dataset.themePick });
+    }
     else if (b.dataset.delLocal) await deleteLocal(b.dataset.delLocal);
     else if (b.dataset.renameProject) {
       const p = state.projects.items.find((x) => x.uproject === b.dataset.renameProject);
@@ -2538,7 +3546,39 @@ $('#content').addEventListener('click', async (e) => {
       if (!p.cancelled) await saveSetting({ [b.dataset.pickSetting]: p.path });
     }
     else if (b.dataset.resetSetting) await saveSetting({ [b.dataset.resetSetting]: null });
+    else if (b.dataset.pluginInstall) await installPlugin();
+    else if (b.dataset.designPane) { state.designPane = b.dataset.designPane; await render(); }
+    else if (b.dataset.designsRefresh) { const p = loadDesigns(true); state.designShots = Object.fromEntries(Object.entries(state.designShots).filter(([, x]) => x.image)); render(); await p; }
+    else if (b.dataset.designInstall) await installDesign(b);
+    else if (b.dataset.designZoom) zoomDesign(b.dataset.designZoom);
+    else if (b.dataset.pluginPane) { state.pluginPane = b.dataset.pluginPane; await render(); }
+    else if (b.dataset.catalogRefresh) { const p = loadCatalog(true); render(); await p; }
+    else if (b.dataset.catalogInstall) await installFromCatalog(b);
+    else if (b.dataset.pluginPack) await packPlugin();
+    else if (b.dataset.pluginDev) {
+      const r = await call('plugin_dev_add');
+      if (r.cancelled) return;
+      await loadPlugins();
+      toast(t('Plugin geladen.'));
+      show('settings');
+    }
+    else if (b.dataset.pluginToggle) {
+      await call('plugin_enable', b.dataset.pluginToggle, !!b.dataset.on);
+      await loadPlugins();
+      show('settings');
+    }
+    else if (b.dataset.pluginRemove) {
+      const note = b.dataset.dev ? t('Der Entwicklungsordner selbst bleibt unverändert.') : t('Seine gespeicherten Einstellungen und Tokens werden gelöscht.');
+      if (!(await askConfirm(t('Plugin „{name}“ entfernen?\n\n{note}', { name: b.dataset.name, note }), { ok: 'Entfernen', danger: true }))) return;
+      await call('plugin_remove', b.dataset.pluginRemove);
+      await loadPlugins();
+      show('settings');
+    }
   } catch (err) { toast(err.message); }
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.matches?.('[data-catalog-search]')) filterCatalog(e.target.value);
 });
 
 // Beim Start (und dann stuendlich) nachsehen, ob es neue Versionen gibt
@@ -2551,6 +3591,9 @@ async function autoCheckUpdates(atStart = false) {
     await checkSelfUpdate(atStart === true);
     if (state.self?.available && state.view === 'home') render();  // nicht auf die langsamere Epic-Abfrage warten
     if (state.self?.available && atStart === true && state.view !== 'home') toast(t('Update auf {v} verfügbar', { v: state.self.latest }));
+    await checkCatalogs(atStart === true);
+    const fresh = [...pluginUpdateList(), ...updatable(state.designs)];
+    if (fresh.length && atStart === true && state.view !== 'home') toast(t('Update verfügbar: {list}', { list: fresh.map((x) => x.name).join(', ') }));
     const data = await call('check_updates', atStart === true);
     if (data) {
       state.library = data;
@@ -2570,10 +3613,12 @@ async function boot(backend) {
   state.settings = settings;
   state.platform = settings.platform || 'windows';
   document.documentElement.dataset.platform = state.platform;
-  document.documentElement.dataset.theme = settings.theme || 'siccora';
-  document.documentElement.dataset.menu = settings.menuExpanded ? 'open' : '';
+  state.themes = settings.themes;
+  await loadThemeFiles(themeList());
+  applyTheme(settings.theme, settings.menuExpanded);
   await setLanguage(detectLanguage(settings.language));
   $('.nav[data-view="games"]').hidden = !settings.showGames;
+  if (settings.pluginsEnabled) loadPlugins();  // ausgeschaltet: nichts davon laden
   pollDownloads();
   if (await refreshAccount()) {
     await show('home');

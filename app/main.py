@@ -16,12 +16,13 @@ import webbrowser
 import requests
 import webview
 
-from backend import linux_engines, plat, proton
+from backend import bridge_guard, design_catalog, linux_engines, plat, proton, proton_ge, themes
 from backend import autostart, cleanup, components, crashes, debuglog, freefab, launch, projects, selfupdate, settings
 from backend.tray import Tray
 from backend.downloads import Downloads, _total_ram_mib, egl_pending_flush, egl_startup_check, hide_servers
 from backend.epic import DATA_DIR, LOGIN_URL, EpicService
 from backend.storepanel import GtkStorePanel, StorePanel, guard_main
+from backend import plugin_blocklist, plugin_catalog, plugin_files, plugin_native, plugin_server, plugins, storepanel
 from backend.fab_install import KINDS, compatibility, read_project
 from backend.fab_install import plan as fab_plan
 from backend.i18n import set_lang, tr
@@ -31,7 +32,7 @@ from backend.vault import asset_updates, epic_cached, epic_vault_dirs
 
 # im fertigen Paket liegen ui/ usw. im Entpack-Ordner von PyInstaller
 HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 
 # Sprache fest in der Adresse: Fab ignoriert die Browsersprache und entscheidet sonst
 # selbst (bei Mike kam so eine fremde Sprache heraus); Fab: ?lang=de, Epic: /de/ bzw. /en-US/
@@ -60,14 +61,20 @@ def _safe(fn):
     return wrapper
 
 
+def _file_types(key, patterns):
+    """Filter fuer die Dateiauswahl. pywebview nimmt in der Beschreibung nur Buchstaben, Ziffern und Leerzeichen an -
+    ein Bindestrich ("Unreal-Projekt") liess den Dialog sonst mit einem Fehler abbrechen."""
+    return (" ".join("".join(c if c.isalnum() else " " for c in tr(key)).split()) + f" ({patterns})",)
+
+
 def _file_dialog(kind, start=None, **kw):
     """Datei-/Ordnerauswahl -> Tupel mit Pfad oder None. Windows: pywebview. Linux: eigener GTK-Dialog."""
     if plat.WINDOWS:
         return webview.windows[0].create_file_dialog(kind, **kw)
-    return _gtk_file_dialog(kind, start, kw.get("file_types") or ())
+    return _gtk_file_dialog(kind, start, kw.get("file_types") or (), bool(kw.get("allow_multiple")))
 
 
-def _gtk_file_dialog(kind, start, file_types):
+def _gtk_file_dialog(kind, start, file_types, multiple=False):
     """Linux: Auswahl ueber GTK direkt (bei Bedarf ueber das Desktop-Portal des Systems).
     pywebviews Dialog startete in "Zuletzt verwendet" ("Oeffnen" gesperrt) und blieb im AppImage bei
     einem Fehler still haengen - hier startet er in einem echten Ordner, und ein Fehler kommt als Meldung zurueck."""
@@ -84,6 +91,7 @@ def _gtk_file_dialog(kind, start, file_types):
                                             None, None)
             dlg.set_modal(True)
             dlg.set_current_folder(start)
+            dlg.set_select_multiple(multiple and not folder)
             for ft in file_types:  # "Beschreibung (*.zip)"
                 name, _, pats = ft.partition("(")
                 flt = Gtk.FileFilter()
@@ -93,7 +101,7 @@ def _gtk_file_dialog(kind, start, file_types):
                         flt.add_pattern(p.strip())
                 dlg.add_filter(flt)
             if dlg.run() == Gtk.ResponseType.ACCEPT and dlg.get_filename():
-                box["value"] = (dlg.get_filename(),)
+                box["value"] = tuple(dlg.get_filenames()) if multiple else (dlg.get_filename(),)
             dlg.destroy()
         except Exception as e:  # noqa: BLE001 - nie still haengen bleiben
             traceback.print_exc()
@@ -106,6 +114,9 @@ def _gtk_file_dialog(kind, start, file_types):
     if "error" in box:
         raise RuntimeError(tr("Die Ordnerauswahl ließ sich nicht öffnen: {msg}", msg=box["error"]))
     return box.get("value")
+
+
+plugin_native._dialog[:] = [_file_dialog]  # Plugins mit Programmteil nutzen dieselbe Auswahl
 
 
 def _page_text(win):
@@ -163,6 +174,22 @@ def _page_text(win):
     return box.get("text", "")
 
 
+def _plugin_shown(r):
+    """Pruefergebnis fuer die Oberflaeche: Texte in der Sprache des Launchers. Hinweise der Inhaltspruefung nur bei
+    fremden Plugins - bei offiziellen hat Siccora Studio sie vor dem Signieren gelesen."""
+    m = plugins.localized(r["manifest"])
+    if m.get("tier") == "official":
+        m["warnings"] = []
+    return {**r, "manifest": m}
+
+
+def _themes_shown():
+    """Alle Designs fuer die Oberflaeche; "catalog" = unveraendert aus dem Katalog, "shot" = Vorschaubild liegt bei."""
+    mine = design_catalog.installed()
+    return [{**x, "catalog": x["user"] and x["id"] in mine,
+             "shot": not x["user"] and os.path.isfile(os.path.join(HERE, "ui", "previews", x["id"] + ".webp"))} for x in themes.available()]
+
+
 class Api:
     def __init__(self):
         set_lang(settings.get("language") or "en")
@@ -176,6 +203,7 @@ class Api:
         self._close_confirmed = False
         self._tray = None  # Symbol im Infobereich (main)
         self._move_sizes = {}  # appName -> gemessene Ordnergroesse (Verschieben-Fenster)
+        self._theme_pick = None  # zuletzt gewaehlte Design-Datei (Rueckfrage "ersetzen?")
 
     def _after_job(self, job):
         """Nach einer Aenderung am Element den Komponenten-Stand im Hintergrund neu pruefen,
@@ -228,6 +256,7 @@ class Api:
                 "epicVaultDirs": epic_vault_dirs(), "autostart": autostart.get(),
                 "platform": "windows" if os.name == "nt" else "linux",
                 "gameRunners": [] if os.name == "nt" else proton.find(),
+                "themes": _themes_shown(),
                 "antiCheat": [] if os.name == "nt" else [{"PROTON_EAC_RUNTIME": "EasyAntiCheat", "PROTON_BATTLEYE_RUNTIME": "BattlEye"}[k]
                                                          for k in sorted(proton.anticheat_runtimes())]}
 
@@ -244,6 +273,103 @@ class Api:
             if self._tray:
                 self._tray.set_texts(_tray_texts())
         return {**result, "autostart": autostart.get()} if "error" not in result else result
+
+    # --- Eigene Designs (Datenordner/themes, siehe backend/themes.py) ----------
+    _THEME_ERRORS = {
+        "nocss": "Bitte eine Design-Datei (.scdesign oder .css) wählen.",
+        "name": "Ungültiger Dateiname: nur Kleinbuchstaben, Ziffern und - sind erlaubt (z. B. ocean.scdesign). Der Dateiname ist die ID des Designs.",
+        "reserved": "„{id}“ ist der Name eines mitgelieferten Designs – bitte die Datei umbenennen (und data-theme=\"{id}\" in der Datei ebenso).",
+        "big": "Die Datei ist zu groß (höchstens 512 KB).",
+        "text": "Die Datei ist keine Textdatei (UTF-8).",
+        "read": "Die Datei konnte nicht gelesen oder geschrieben werden.",
+        "noinfo": "Das ist kein Launcher-Design: am Anfang der Datei fehlt der Infoblock /* @design … */.",
+        "remote": "Das Design lädt Inhalte von außerhalb (Internetadresse oder @import). Aus Sicherheitsgründen geht das nicht – Bilder nur als data:-Adresse einbetten.",
+        "noscope": "Die Regeln der Datei gehören nicht zu diesem Design: sie müssen mit :root[data-theme=\"{id}\"] beginnen – passend zum Dateinamen.",
+        "missing": "Design nicht gefunden.",
+    }
+
+    def _theme_error(self, res):
+        return tr(self._THEME_ERRORS.get(res["error"], "Design nicht gefunden."), id=res.get("id", ""))
+
+    @_safe
+    def theme_css(self, theme_id):
+        res = themes.css(str(theme_id or ""))
+        return {"error": self._theme_error(res)} if res.get("error") else res
+
+    @_safe
+    def install_theme(self, replace=False):
+        """Design-Datei waehlen und in den Designs-Ordner kopieren. Bei schon vorhandenem Design erst
+        nachfragen (replace=True installiert dann die zuletzt gewaehlte Datei - kein Pfad von aussen)."""
+        if replace and self._theme_pick:
+            path = self._theme_pick
+        else:
+            picked = _file_dialog(webview.OPEN_DIALOG, os.path.join(os.path.expanduser("~"), "Downloads"),
+                                  file_types=_file_types("Launcher-Design", "*.scdesign;*.css"))
+            if not picked:
+                return {"cancelled": True}
+            path = picked[0]
+        self._theme_pick = None
+        res = themes.install(path, replace=bool(replace))
+        if res.get("exists"):
+            self._theme_pick = path
+            return res
+        if res.get("error"):
+            return {"error": self._theme_error(res)}
+        debuglog.log("themes", "Design installiert", id=res["id"])
+        return {**res, "themes": _themes_shown()}
+
+    @_safe
+    def remove_theme(self, theme_id):
+        res = themes.remove(str(theme_id or ""))
+        if res.get("error"):
+            return {"error": self._theme_error(res)}
+        current = settings.load().get("theme")
+        if current not in themes.ids():  # das gewaehlte Design ist weg -> Standard
+            settings.save({"theme": themes.default_id()})
+        return {"ok": True, "themes": _themes_shown(), "theme": settings.load().get("theme")}
+
+    def _design(self, fn):
+        try:
+            return fn()
+        except plugins.PluginError as e:
+            return {"error": str(e)}
+
+    @_safe
+    def design_catalog(self, force=False):
+        return self._design(lambda: design_catalog.listing(APP_VERSION, bool(force)))
+
+    @_safe
+    def design_preview(self, theme_id):
+        return self._design(lambda: design_catalog.preview(str(theme_id), APP_VERSION))
+
+    @_safe
+    def design_install(self, theme_id, replace=False):
+        def run():
+            res = design_catalog.install(str(theme_id), APP_VERSION, bool(replace))
+            if res.get("error"):
+                return {"error": self._theme_error(res)}
+            if res.get("id"):
+                debuglog.log("themes", "Design aus dem Katalog installiert", id=res["id"])
+            return {**res, "themes": _themes_shown()}
+        return self._design(run)
+
+    @_safe
+    def guide(self, name, lang="en"):
+        """Anleitung als HTML (gebaut mit packaging/build_guides.py aus docs/). Deutsch und Englisch,
+        andere Sprachen bekommen Englisch. Nur feste Namen - kein Pfad von aussen."""
+        if name not in ("designs", "plugins"):
+            return {"error": tr("Anleitung nicht gefunden.")}
+        lang = "de" if lang == "de" else "en"
+        try:
+            with open(os.path.join(HERE, "ui", "guides", f"{name}.{lang}.html"), encoding="utf-8") as f:
+                return {"html": f.read()}
+        except OSError:
+            return {"error": tr("Anleitung nicht gefunden.")}
+
+    @_safe
+    def open_themes_folder(self):
+        plat.open_folder(themes.user_folder())
+        return {"ok": True}
 
     @_safe
     def set_language(self, lang):
@@ -353,7 +479,7 @@ class Api:
 
     @_safe
     def modify_components(self, app_name, selected):
-        busy = self._egl_busy(app_name)
+        busy = self._shared_folder(app_name) or self._egl_busy(app_name)
         if busy:
             return busy
         # Grundlage ist genau die Analyse, deren Zahlen der Nutzer gesehen hat (max. 30 Min. alt)
@@ -378,12 +504,14 @@ class Api:
     # --- Unreal-Projekte ---------------------------------------------------
     def _engines(self):
         """Installierte Engines und DevKits (fuer Zuordnung und Projektsuche)."""
-        if not plat.WINDOWS:  # Linux: die selbst eingerichteten Linux-Engines
-            return [{"appName": f"linux:{e['short']}", "title": e["title"], "path": e["path"], "kind": "engine"}
-                    for e in linux_engines.engines()]
         lib = self._epic.library()["items"]
-        return [{"appName": i["appName"], "title": i["title"], "path": i["path"], "kind": i["kind"]}
-                for i in lib if i["kind"] in ("engine", "tool") and i["installed"] and i.get("path")]
+        kinds = ("engine", "tool") if plat.WINDOWS else ("tool",)  # Linux: DevKits von Epic wie unter Windows
+        found = [{"appName": i["appName"], "title": i["title"], "path": i["path"], "kind": i["kind"]}
+                 for i in lib if i["kind"] in kinds and i["installed"] and i.get("path")]
+        if not plat.WINDOWS:  # dazu die selbst eingerichteten Linux-Engines
+            found = [{"appName": f"linux:{e['short']}", "title": e["title"], "path": e["path"], "kind": "engine"}
+                     for e in linux_engines.engines()] + found
+        return found
 
     def _protected(self):
         """Ordner, die beim Projekt-Loeschen nie betroffen sein duerfen: alles Installierte
@@ -445,7 +573,7 @@ class Api:
     @_safe
     def add_project(self):
         picked = _file_dialog(
-            webview.OPEN_DIALOG, file_types=(tr("Unreal-Projekt") + " (*.uproject)",))
+            webview.OPEN_DIALOG, file_types=_file_types("Unreal-Projekt", "*.uproject"))
         if not picked:
             return {"cancelled": True}
         projects.add_project(picked[0])
@@ -493,7 +621,7 @@ class Api:
     @_safe
     def choose_project(self):
         picked = _file_dialog(
-            webview.OPEN_DIALOG, file_types=(tr("Unreal-Projekt") + " (*.uproject)",))
+            webview.OPEN_DIALOG, file_types=_file_types("Unreal-Projekt", "*.uproject"))
         if not picked:
             return {"cancelled": True}
         return projects.describe(picked[0], self._engines()) or read_project(picked[0])
@@ -507,6 +635,40 @@ class Api:
     def _linux_engine(self, path):
         """Nur Engines, die der Launcher selbst kennt - nie ein beliebiger Pfad aus der Oberflaeche."""
         return next((e for e in linux_engines.engines() if e["path"] == path), None)
+
+    # --- Proton-GE selbst laden (nur Linux) ----------------------------------------
+    PROTON_GE_ERRORS = {
+        "busy": "Proton-GE wird gerade schon geladen.",
+        "installed": "Die neueste Proton-GE-Version ist schon installiert.",
+        "space": "Nicht genug Speicherplatz.",
+        "too large": "Die Datei ist ungewöhnlich groß – Download abgebrochen.",
+        "checksum mismatch": "Die Datei stimmt nicht mit der Prüfsumme von GitHub überein – sie wurde verworfen.",
+        "not a Proton package": "Das Paket enthält kein Proton – es wurde verworfen.",
+    }
+
+    def _proton_ge_error(self, err):
+        key = self.PROTON_GE_ERRORS.get(err)
+        return tr(key) if key else tr("Proton-GE konnte nicht geladen werden: {msg}", msg=err)
+
+    @_safe
+    def proton_ge_info(self):
+        if plat.WINDOWS:
+            return {"installed": [], "latest": None}
+        res = proton_ge.info()
+        if res["job"].get("error"):
+            res["job"]["errorText"] = self._proton_ge_error(res["job"]["error"])
+        return res
+
+    @_safe
+    def proton_ge_install(self):
+        if plat.WINDOWS:
+            return {"error": tr("Nur unter Linux.")}
+        res = proton_ge.start()
+        return {"error": self._proton_ge_error(res["error"])} if res.get("error") else res
+
+    @_safe
+    def proton_ge_cancel(self):
+        return proton_ge.cancel()
 
     @_safe
     def linux_engines_list(self):
@@ -622,7 +784,7 @@ class Api:
     def linux_engine_import(self):
         """ZIP von Epic waehlen, dann den Ordner, in dem die Engine landen soll."""
         zipf = _file_dialog(webview.OPEN_DIALOG, os.path.join(os.path.expanduser("~"), "Downloads"),
-                            file_types=(tr("ZIP-Archiv") + " (*.zip)",))
+                            file_types=_file_types("ZIP-Archiv", "*.zip"))
         if not zipf:
             return {"cancelled": True}
         parent = _file_dialog(webview.FOLDER_DIALOG, linux_engines.target_parent())
@@ -940,7 +1102,7 @@ class Api:
                 info["problem"] = res["error"]
             else:
                 _, src, dst = res
-                same = os.path.splitdrive(src)[0].lower() == os.path.splitdrive(dst)[0].lower()
+                same = plat.same_volume(src, dst)
                 info.update(target=dst, sameDrive=same, free=shutil.disk_usage(target_dir).free)
         return info
 
@@ -950,7 +1112,7 @@ class Api:
         local = self._epic.installed().get(app_name)
         if not local:
             return {"error": tr("Nicht installiert.")}
-        total, stack = 0, ["\\\\?\\" + os.path.abspath(local["path"])]
+        total, stack = 0, [plat.long_path(local["path"])]
         while stack:
             try:
                 entries = list(os.scandir(stack.pop()))
@@ -969,14 +1131,14 @@ class Api:
 
     @_safe
     def move_install(self, app_name, target_dir):
-        busy = self._egl_busy(app_name)
+        busy = self._shared_folder(app_name) or self._egl_busy(app_name)
         if busy:
             return busy
         res = self._move_target(app_name, target_dir)
         if isinstance(res, dict):
             return res
         local, src, dst = res
-        if os.path.splitdrive(src)[0].lower() != os.path.splitdrive(dst)[0].lower() \
+        if not plat.same_volume(src, dst) \
                 and shutil.disk_usage(target_dir).free < self._install_size(app_name, local):
             return {"error": tr("Nicht genug Speicherplatz.")}
         item = self._epic.find(app_name)
@@ -1016,17 +1178,50 @@ class Api:
         item = self._epic.find(app_name)
         return {"eglRunning": True, "title": item["title"] if item else app_name}
 
+    def _shared_folder(self, app_name):
+        """Liegt ein zweites Programm im selben Ordner (UEFN liegt in dem von Fortnite)? Dann gehoeren Dateien
+        beiden: einzeln aktualisieren, verschieben oder loeschen wuerde das andere beschaedigen. Plugins im
+        Engine-Ordner und DLCs zaehlen nicht - sie gehoeren dazu."""
+        installed = self._epic.installed()
+        mine = installed.get(app_name)
+        if not mine:
+            return None
+        key = os.path.normcase(os.path.abspath(mine["path"]))
+        for app, local in installed.items():
+            if app == app_name or os.path.normcase(os.path.abspath(local["path"])) != key:
+                continue
+            item = self._epic.find(app)
+            if item and item["kind"] in ("engine", "tool", "game"):
+                return {"error": tr("Im selben Ordner liegt auch {title}. Damit beides heil bleibt, geht das nur über den Epic Launcher.",
+                                    title=item["title"])}
+        return None
+
     @_safe
     def update(self, app_name):
-        return self._egl_busy(app_name) or self._queue_existing("update", app_name)
+        return self._shared_folder(app_name) or self._egl_busy(app_name) or self._queue_existing("update", app_name)
+
+    @_safe
+    def install_fab_plugin(self, engine_app):
+        """Fab-Plugin (Fab-Fenster im Editor) einer installierten Engine installieren oder aktualisieren."""
+        item = next((i for i in self._epic.library()["items"] if i["appName"] == engine_app and i["kind"] == "engine"), None)
+        info = (item or {}).get("fabPlugin")
+        if not info:
+            return {"error": tr("Für diese Engine gibt es bei Epic kein Fab-Plugin.")}
+        if info["state"] == "ok":
+            return {"error": tr("Das Fab-Plugin ist bereits aktuell.")}
+        title = f"{tr('Fab-Plugin')} (UE {engine_app[3:]})"
+        busy = self._egl_busy(info["app"])
+        if busy:
+            return {**busy, "title": title}
+        return self._downloads.add("engineplugin", info["app"], title, base_path=item["path"])
 
     @_safe
     def repair(self, app_name):
-        return self._egl_busy(app_name) or self._queue_existing("repair", app_name)
+        return self._shared_folder(app_name) or self._egl_busy(app_name) or self._queue_existing("repair", app_name)
 
     @_safe
     def uninstall(self, app_name):
-        busy = self._egl_busy(app_name)
+        busy = self._shared_folder(app_name) or self._egl_busy(app_name)
         if busy:
             return busy
         # erst die DLCs des Spiels sauber austragen (sie liegen in seinem Ordner)
@@ -1079,10 +1274,14 @@ class Api:
 
     @_safe
     def pause_download(self, job_id):
+        if job_id == linux_engines.JOB_ID:
+            return linux_engines.download_pause()
         return self._downloads.pause(job_id)
 
     @_safe
     def resume_download(self, job_id):
+        if job_id == linux_engines.JOB_ID:
+            return linux_engines.download_resume()
         return self._downloads.resume(job_id)
 
     @_safe
@@ -1102,7 +1301,11 @@ class Api:
                 return {"error": tr("Spiele laufen unter Linux über Proton oder Wine. Bitte zuerst in den Einstellungen unter „Spiele starten mit“ eine Version wählen."),
                         "noRunner": True}
             return {"error": tr("Spiel konnte nicht gestartet werden: {msg}", msg=problem)} if problem else {"ok": True}
-        if not launch.start(app_name, item["title"], item["kind"], item["path"]):
+        problem = launch.start(app_name, item["title"], item["kind"], item["path"])
+        if problem == "NO_RUNNER":
+            return {"error": tr("DevKits laufen unter Linux über Proton oder Wine. Bitte zuerst in den Einstellungen unter „DevKits starten mit“ eine Version wählen."),
+                    "noRunner": True}
+        if problem:
             return {"error": tr("Startprogramm nicht gefunden.")}
         return {"ok": True}
 
@@ -1180,6 +1383,189 @@ class Api:
         if os.path.isabs(path) and not path.startswith(("\\\\", "//")) and os.path.isdir(path):
             plat.open_folder(path)
         return {"ok": True}
+
+    # --- Plugins (experimentell) ---------------------------------------------
+    # Die Oberflaeche ist die einzige, die diese Funktionen ruft: Plugins selbst laufen in
+    # einem abgeschotteten Rahmen ohne Zugriff hierauf. plugin_call bekommt die Plugin-ID
+    # von der Oberflaeche - die weiss, aus welchem Rahmen eine Nachricht kam.
+    @_safe
+    def plugins_state(self):
+        s = settings.load()
+        if not bridge_guard.plugins_supported():
+            # Linux: ohne den Bruecken-Schutz koennte ein Plugin-Rahmen die Launcher-Funktionen
+            # direkt aufrufen (WebKit) - dann bleiben Plugins aus
+            return {"enabled": False, "unsupported": True, "devMode": False, "items": []}
+        if not s["pluginsEnabled"]:
+            if plugin_server.origin():
+                storepanel.FRAME_ORIGINS.discard(plugin_server.origin())
+                plugin_server.stop()
+                plugin_files.revoke_all()
+            plugin_native.unload()
+            return {"enabled": False, "devMode": s["pluginDevMode"], "items": []}
+        origin = plugin_server.start()
+        storepanel.FRAME_ORIGINS.add(origin)
+        # Sperrliste im Hintergrund abgleichen (hoechstens alle 6 h); bei Aenderung Liste neu laden
+        plugin_blocklist.refresh_async(
+            on_change=lambda: self._window and self._window.evaluate_js("typeof loadPlugins === 'function' && loadPlugins()"))
+        items = plugins.listing(s["pluginDevMode"], APP_VERSION)
+        plugin_native.unload_inactive()
+        return {"enabled": True, "devMode": s["pluginDevMode"], "origin": origin, "items": items}
+
+    def _plugin_err(self, fn, *args):
+        if not bridge_guard.plugins_supported() or not settings.get("pluginsEnabled"):
+            return {"error": tr("Plugins sind ausgeschaltet.")}
+        try:
+            return fn(*args)
+        except plugins.PluginError as e:
+            return {"error": str(e)}
+
+    @_safe
+    def plugin_choose_package(self):
+        def run():
+            picked = _file_dialog(
+                webview.OPEN_DIALOG, file_types=_file_types("Siccora Plugin", "*.scplugin"))
+            if not picked:
+                return {"cancelled": True}
+            return _plugin_shown(plugins.inspect(picked[0], APP_VERSION))
+        return self._plugin_err(run)
+
+    @_safe
+    def plugin_catalog(self, force=False):
+        return self._plugin_err(lambda: plugin_catalog.listing(APP_VERSION, bool(force)))
+
+    @_safe
+    def plugin_catalog_prepare(self, pid):
+        return self._plugin_err(lambda: _plugin_shown(plugin_catalog.prepare(str(pid), APP_VERSION)))
+
+    @_safe
+    def plugin_install(self, token):
+        return self._plugin_err(lambda: {"installed": plugins.install(token, APP_VERSION)["id"]})
+
+    @_safe
+    def plugin_dev_add(self):
+        def run():
+            if not settings.get("pluginDevMode"):
+                return {"error": tr("Der Entwicklermodus ist ausgeschaltet.")}
+            picked = _file_dialog(webview.FOLDER_DIALOG)
+            if not picked:
+                return {"cancelled": True}
+            return {"added": plugins.add_dev(picked[0], APP_VERSION)["id"]}
+        return self._plugin_err(run)
+
+    @_safe
+    def plugin_pack_prepare(self):
+        """Entwicklermodus: Plugin-Ordner waehlen und pruefen - Ergebnis mit Warnungen, noch nichts geschrieben."""
+        def run():
+            if not settings.get("pluginDevMode"):
+                return {"error": tr("Der Entwicklermodus ist ausgeschaltet.")}
+            picked = _file_dialog(webview.FOLDER_DIALOG)
+            if not picked:
+                return {"cancelled": True}
+            return _plugin_shown(plugins.pack_prepare(picked[0], APP_VERSION))
+        return self._plugin_err(run)
+
+    @_safe
+    def plugin_pack_write(self, token):
+        def run():
+            if not settings.get("pluginDevMode"):
+                return {"error": tr("Der Entwicklermodus ist ausgeschaltet.")}
+            return _plugin_shown(plugins.pack_write(token, APP_VERSION))
+        return self._plugin_err(run)
+
+    @_safe
+    def plugin_remove(self, pid):
+        plugin_files.revoke_all(str(pid))
+        plugin_native.unload(str(pid))
+
+        def run():
+            plugins.remove(str(pid))  # kennt nur eingetragene Plugins - erst danach deren Daten loeschen
+            plugin_native.purge(str(pid))
+            return {"ok": True}
+        return self._plugin_err(run)
+
+    @_safe
+    def plugin_area(self, pid, rect):
+        """Bereich, in dem ein offizielles Plugin sein eigenes Fensterelement zeigen darf (None = verstecken)."""
+        plugin_native.area(str(pid), rect)
+        return {"ok": True}
+
+    @_safe
+    def plugin_enable(self, pid, on):
+        if not on:
+            plugin_files.revoke_all(str(pid))  # Ordner-Freigaben enden mit dem Ausschalten
+        return self._plugin_err(lambda: plugins.set_enabled(str(pid), on) or {"ok": True})
+
+    @_safe
+    def plugin_secret_set(self, pid, name, value):
+        return self._plugin_err(lambda: plugins.secret_set(str(pid), name, value) or {"ok": True})
+
+    @_safe
+    def plugin_call(self, pid, method, args):
+        """Bruecke: eine Anfrage eines Plugins, gegen seine bestaetigten Rechte geprueft."""
+        def run():
+            entry = plugins.active_entry(str(pid))
+            if not entry:
+                raise plugins.PluginError(tr("Plugin ist nicht aktiv."))
+            perms = entry["permissions"]
+            a = list(args) if isinstance(args, list) else []
+            if method == "fetch":
+                if not perms["network"]:
+                    raise plugins.PluginError(tr("Dieses Plugin hat kein Recht auf Netzwerkzugriff."))
+                return {"result": plugin_server.bridge_fetch(str(pid), a[0] if a else None, a[1] if len(a) > 1 else {})}
+            if method.startswith("storage."):
+                if not perms["storage"]:
+                    raise plugins.PluginError(tr("Dieses Plugin hat kein Recht auf eigenen Speicher."))
+                op = method.split(".", 1)[1]
+                return {"result": plugins.storage(str(pid), op, *a[:2])}
+            if method == "secret.isSet":
+                plugins.secret_spec(str(pid), a[0] if a else None)
+                return {"result": bool(plugins.secret_value(str(pid), a[0]))}
+            if method == "secret.clear":
+                plugins.secret_spec(str(pid), a[0] if a else None)
+                plugins.secret_clear(str(pid), a[0])
+                return {"result": True}
+            files = {"folder.list": plugin_files.list_files, "folder.read": plugin_files.read,
+                     "folder.write": plugin_files.write, "image.info": plugin_files.image_info,
+                     "image.thumb": plugin_files.image_thumb, "image.resize": plugin_files.image_resize,
+                     "folder.release": plugin_files.release}
+            if method in files:
+                if not perms.get("folder"):
+                    raise plugins.PluginError(tr("Dieses Plugin hat kein Recht auf Ordnerzugriff."))
+                return {"result": files[method](str(pid), *a[:5])}
+            if method == "native.call":
+                # nur offizielle, signierte Plugins (prueft plugin_native vor jedem Laden erneut)
+                return {"result": plugin_native.call(str(pid), a[0] if a else None, a[1] if len(a) > 1 else [],
+                                                     lambda: webview.windows[0], lambda: settings.get("language") or "en")}
+            raise plugins.PluginError(tr("Unbekannte Anfrage: {name}", name=str(method)[:40]))
+        return self._plugin_err(run)
+
+    @_safe
+    def plugin_folder_pick(self, pid):
+        """Ordner fuer ein Plugin freigeben - der Nutzer waehlt ihn selbst im Windows-Dialog.
+        Die Rueckfrage davor stellt die Oberflaeche (pluginRequest)."""
+        def run():
+            if not (plugins.active_entry(str(pid)) or {}).get("permissions", {}).get("folder"):
+                raise plugins.PluginError(tr("Dieses Plugin hat kein Recht auf Ordnerzugriff."))
+            picked = _file_dialog(webview.FOLDER_DIALOG)
+            if not picked:
+                return {"cancelled": True}
+            return plugin_files.grant(str(pid), picked[0])
+        return self._plugin_err(run)
+
+    @_safe
+    def plugin_files_pick(self, pid, out_sub=None):
+        """Einzelne Dateien fuer ein Plugin freigeben (Mehrfachauswahl im Windows-Dialog)."""
+        def run():
+            perm = (plugins.active_entry(str(pid)) or {}).get("permissions", {}).get("folder")
+            if not perm:
+                raise plugins.PluginError(tr("Dieses Plugin hat kein Recht auf Ordnerzugriff."))
+            types = ";".join(f"*.{t}" for t in perm["types"])
+            picked = _file_dialog(webview.OPEN_DIALOG, allow_multiple=True,
+                                                           file_types=_file_types("Dateien", types))
+            if not picked:
+                return {"cancelled": True}
+            return plugin_files.grant_files(str(pid), list(picked), out_sub)
+        return self._plugin_err(run)
 
 
 def _quiet(fn, *args):
@@ -1344,6 +1730,9 @@ def main(selftest=None):
     # --lang: Sprache, die die Fenster an Webseiten melden (sonst nur Windows-Anzeigesprache)
     lang = BROWSER_LANG.get(settings.get("language") or "", "en-US")
     os.environ.setdefault("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", f"--disable-gpu --lang={lang}")
+    if not plat.WINDOWS:
+        # Vor dem ersten Fenster: nur die eigene Seite darf den Launcher aufrufen (siehe bridge_guard)
+        bridge_guard.install()
     api = Api()
     # gross genug fuer 3 Boxen in voller Breite, aber nie groesser als der Bildschirm
     try:
@@ -1462,6 +1851,7 @@ def main(selftest=None):
 def _shutdown(api):
     """Alles anhalten, was zum Launcher gehoert (mehrfacher Aufruf ist harmlos)."""
     _quiet(api._downloads.shutdown)  # Downloads pausieren, Legendary-Prozesse samt Kindern beenden
+    _quiet(plugin_native.shutdown)  # vom Plugin gestartete Programme (z. B. KI-Vergroesserung)
     if not plat.WINDOWS:
         _quiet(linux_engines.shutdown)  # laufender Engine-Download: abbrechen, halbe Datei weg
 

@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Hallo Siccora</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <section class="sc-card">
+    <h2>Neueste Launcher-Version</h2>
+    <p id="release" class="sc-muted">Lade von GitHub …</p>
+    <button class="sc-btn ghost" id="reload">Neu laden</button>
+  </section>
+  <section class="sc-card">
+    <h2>Eigener Speicher</h2>
+    <p>Du hast hier <strong id="count">0</strong>-mal geklickt. Der Wert bleibt nach einem Neustart erhalten.</p>
+    <button class="sc-btn" id="click">Klick</button>
+    <button class="sc-btn ghost" id="reset">Zurücksetzen</button>
+  </section>
+  <section class="sc-card">
+    <h2>Token (optional)</h2>
+    <p class="sc-muted">Das Plugin sieht den Wert nie – der Launcher hängt ihn selbst an Anfragen an api.github.com an.</p>
+    <p>Status: <strong id="tok">…</strong></p>
+    <button class="sc-btn ghost" id="tok-set">Token hinterlegen</button>
+    <button class="sc-btn ghost" id="tok-clear">Token entfernen</button>
+  </section>
+  <script src="app.js"></script>
+</body>
+</html>

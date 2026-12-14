@@ -25,8 +25,9 @@ import subprocess
 import time
 
 try:  # im Paket und als Skript (egl_bridge)
-    from . import plat
+    from . import egl_v2, plat
 except ImportError:
+    import egl_v2
     import plat
 
 PROGRAMDATA = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
@@ -133,19 +134,17 @@ def choose_components(app_name, our_tags, previous, saved_dir=EGL_SAVED):
 def egl_is_newer(app_name, version, install_path, lgd_dir, items_dir=ITEMS_DIR):
     """Hat der Epic Launcher fuer dieselbe Installation einen anderen, spaeter geschriebenen Stand?"""
     path = find_item(app_name, items_dir)
-    if not path:
-        return False
     try:
-        item = _read(path)
+        item = _read(path) if path else egl_v2.find(app_name)
     except (OSError, ValueError):
         return False
-    if not item.get("AppVersionString") or item["AppVersionString"] == version:
+    if not item or not item.get("AppVersionString") or item["AppVersionString"] == version:
         return False
     if os.path.normcase(os.path.abspath(item.get("InstallLocation") or "")) != os.path.normcase(os.path.abspath(install_path)):
         return False
     ours = glob.glob(os.path.join(lgd_dir, "manifests", f"{glob.escape(app_name)}_*_{glob.escape(version)}.manifest"))
     ours_time = max((os.path.getmtime(f) for f in ours), default=0)
-    return os.path.getmtime(path) > ours_time
+    return (os.path.getmtime(path) if path else item["_installed"]) > ours_time
 
 
 def _read(path):

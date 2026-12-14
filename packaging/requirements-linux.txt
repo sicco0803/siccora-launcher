@@ -9,6 +9,7 @@ filelock==4.2.9
 idna==3.20
 legendary-gl==0.21.1
 packaging==26.3
+pillow==13.0.0
 proxy_tools==0.1.0
 pycairo==1.27.0
 pycryptodomex==3.24.1

@@ -11,6 +11,7 @@ import shutil
 import threading
 import types
 
+from . import egl_v2
 from .i18n import tr
 
 EGL_MANIFESTS = r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests"
@@ -25,7 +26,7 @@ def _egl_item(app_name):
             continue
         if item.get("AppName") == app_name:
             return item
-    return None
+    return egl_v2.find(app_name)
 
 
 def _installed_manifest(service, app_name, local):

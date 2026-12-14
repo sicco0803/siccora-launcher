@@ -25,7 +25,7 @@ except ImportError:
     winreg = None
 from concurrent.futures import ThreadPoolExecutor
 
-from . import plat
+from . import egl_v2, plat
 from .epic import DATA_DIR, _load, _save
 
 STATE_FILE = "projects.json"  # {"added": [...], "folders": [...], "hidden": [...], "aliases": {...}}
@@ -107,7 +107,7 @@ def _sources():
             m = _CREATED.match(line.strip())
             if m:
                 folders.append(m.group(1).strip())
-    return recent, folders
+    return recent, folders + egl_v2.project_dirs()
 
 
 def _uprojects_in(folder):
@@ -396,7 +396,7 @@ def open_project(uproject):
         return False
     exe = _editor(proj["enginePath"], proj["name"])
     if exe:
-        subprocess.Popen([exe, proj["uproject"]], close_fds=True, **plat.detached_kwargs())
+        plat.start_detached([exe, proj["uproject"]])
     else:
         plat.open_with_default_app(proj["uproject"])  # Windows fragt ueber den Unreal Version Selector
     return proj

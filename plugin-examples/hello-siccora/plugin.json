@@ -1,0 +1,18 @@
+{
+  "id": "hello-siccora",
+  "name": "Hallo Siccora",
+  "version": "1.0.0",
+  "author": "Siccora Studio",
+  "description": "Beispiel-Plugin: zeigt die neueste Launcher-Version von GitHub, zählt Klicks und testet Hinweise.",
+  "homepage": "https://github.com/sicco0803/siccora-launcher",
+  "entry": "index.html",
+  "permissions": {
+    "network": ["api.github.com"],
+    "secrets": [
+      { "name": "github_token", "label": "GitHub-Token (optional, für mehr Anfragen pro Stunde)",
+        "domains": ["api.github.com"], "header": "Authorization", "format": "Bearer {value}" }
+    ],
+    "storage": true,
+    "notify": true
+  }
+}

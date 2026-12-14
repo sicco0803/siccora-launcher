@@ -1,0 +1,225 @@
+<h1 id="ein-eigenes-launcher-plugin-schreiben">Ein eigenes Launcher-Plugin schreiben</h1>
+<p>Ein Plugin gibt dem Siccora Launcher eine neue Funktion: eine Übersicht für deinen Spielserver, ein Bildwerkzeug, eine Statusseite für deine Mod. Es bekommt einen eigenen Eintrag im Menü und eine eigene Seite. Plugins sind gebaut wie eine kleine Webseite und laufen <strong>abgeschottet</strong>: Ein Plugin kann nur, worum es bittet und was der Nutzer beim Installieren bestätigt hat.</p>
+<blockquote><p>Plugins sind noch als <strong>experimentell</strong> gekennzeichnet und anfangs ausgeschaltet. Die Schnittstelle kann sich ändern; dann steht es hier.</p></blockquote>
+<h2 id="ueberblick">Überblick</h2>
+<div class="guide-table"><table><thead><tr><th>Frage</th><th>Antwort</th></tr></thead><tbody><tr><td>Welche Sprache?</td><td><strong>HTML</strong> für den Inhalt, <strong>CSS</strong> für das Aussehen, <strong>JavaScript</strong> für die Funktion.</td></tr><tr><td>TypeScript, React, Vue …?</td><td>Ja, wenn du daraus vorher normale <code>.js</code>-Dateien baust. Der Launcher baut nichts.</td></tr><tr><td>Python, C#, C++, .exe?</td><td>Nein. Programme werden abgelehnt. Teile in Python gibt es nur in offiziellen, von Siccora Studio signierten Plugins.</td></tr><tr><td>Was brauche ich?</td><td>Den Launcher und einen Texteditor, z. B. <a href="https://code.visualstudio.com/">VS Code</a>. Nichts weiter zu installieren, kein Konto.</td></tr><tr><td>Wie viel muss ich können?</td><td>Ein Knopf, der etwas tut, sind etwa 10 Zeilen. Grundlagen in JavaScript reichen.</td></tr><tr><td>Was kommt heraus?</td><td>Eine Datei, <code>&lt;id&gt;-&lt;version&gt;.scplugin</code>, höchstens 20 MB</td></tr><tr><td>Windows und Linux?</td><td>Dieselbe Datei funktioniert auf beiden.</td></tr></tbody></table></div>
+<h2 id="was-geht-und-was-nicht">Was geht und was nicht</h2>
+<div class="guide-table"><table><thead><tr><th>Das geht</th><th>Das geht nicht</th></tr></thead><tbody><tr><td>Eine eigene Seite mit Text, Bildern, Tabellen, Formularen, Diagrammen, Zeichenfläche</td><td>Den Launcher selbst ändern, seine Seiten oder sein Menü (fürs Aussehen gibt es <a href="https://launcher.siccora.com/guides/designs/">Designs</a>)</td></tr><tr><td>Webdienste aufrufen, die du vorher angemeldet hast (<code>network</code>)</td><td>Andere Adressen, dein Heimnetz oder <code>localhost</code> erreichen</td></tr><tr><td>API-Schlüssel benutzen, ohne sie je zu sehen (<code>secrets</code>)</td><td>Passwörter, die Epic-Anmeldung oder Schlüssel anderer Plugins lesen</td></tr><tr><td>Dateien lesen und schreiben in einem Ordner, <strong>den der Nutzer auswählt</strong> (<code>folder</code>)</td><td>Selbst auf dem Rechner stöbern, volle Pfade sehen, Programme starten</td></tr><tr><td>Den Launcher Bilder verkleinern lassen, auch TGA und 16 Bit (<code>folder</code>)</td><td><code>.exe</code>, <code>.dll</code>, <code>.bat</code>, <code>.py</code> oder andere Programme schreiben</td></tr><tr><td>Einstellungen merken, bis 1 MB (<code>storage</code>)</td><td><code>localStorage</code>, Cookies oder IndexedDB benutzen</td></tr><tr><td>Einen kurzen Hinweis anzeigen (<code>notify</code>)</td><td>Systemmeldungen senden oder im Hintergrund arbeiten: Das Plugin läuft nur, solange seine Seite offen ist</td></tr><tr><td>Eine Webseite im Browser des Nutzers öffnen – der Launcher fragt vorher</td><td>Aufklappfenster öffnen oder andere Webseiten einbetten</td></tr><tr><td>Design und Sprache des Nutzers ohne Mehrarbeit übernehmen</td><td>Spiele oder Downloads starten, die Bibliothek des Nutzers lesen</td></tr></tbody></table></div>
+<h2 id="dein-erstes-plugin-in-10-minuten">Dein erstes Plugin in 10 Minuten</h2>
+<h3 id="1-plugins-einschalten">1. Plugins einschalten</h3>
+<p>Launcher → <strong>Einstellungen → Plugins</strong> → <strong>Plugins verwenden</strong> einschalten, danach <strong>Entwicklermodus</strong>.</p>
+<h3 id="2-einen-ordner-mit-drei-dateien-anlegen">2. Einen Ordner mit drei Dateien anlegen</h3>
+<p>Zum Beispiel <code>my-first-plugin</code>. Zuerst <strong><code>plugin.json</code></strong>, der Steckbrief:</p>
+<pre data-lang="json"><code>{
+  "id": "my-first-plugin",
+  "name": "Mein erstes Plugin",
+  "version": "1.0.0",
+  "author": "Dein Name",
+  "description": "Zählt Klicks.",
+  "entry": "index.html",
+  "permissions": { "storage": true, "notify": true }
+}</code></pre>
+<p>Dann <strong><code>index.html</code></strong>, die Seite:</p>
+<pre data-lang="html"><code>&lt;!doctype html&gt;
+&lt;html&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8"&gt;
+  &lt;title&gt;Mein erstes Plugin&lt;/title&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;section class="sc-card"&gt;
+    &lt;h2 id="title"&gt;Hello!&lt;/h2&gt;
+    &lt;p&gt;Klicks bisher: &lt;strong id="count"&gt;0&lt;/strong&gt;&lt;/p&gt;
+    &lt;button class="sc-btn" id="click"&gt;Klick mich&lt;/button&gt;
+  &lt;/section&gt;
+  &lt;script src="app.js"&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre>
+<p>Und <strong><code>app.js</code></strong>, die Funktion:</p>
+<pre data-lang="js"><code>const $ = (s) =&gt; document.querySelector(s);
+
+siccora.ready().then(async (info) =&gt; {
+  // info.lang ist die Sprache des Launchers: en, de, fr, es, it, pl, pt, nl
+  if (info.lang === 'de') $('#title').textContent = 'Hallo!';
+  $('#count').textContent = (await siccora.storage.get('clicks')) || 0;
+});
+
+$('#click').onclick = async () =&gt; {
+  const n = ((await siccora.storage.get('clicks')) || 0) + 1;
+  await siccora.storage.set('clicks', n);
+  $('#count').textContent = n;
+  if (n % 10 === 0) siccora.notify(`${n} Klicks!`);
+};</code></pre>
+<h3 id="3-laden">3. Laden</h3>
+<p><strong>Einstellungen → Plugins → Ordner laden …</strong> → deinen Ordner wählen. Das Plugin erscheint links im Menü mit der Markierung <strong>DEV</strong>. Klick es an.</p>
+<h3 id="4-etwas-aendern">4. Etwas ändern</h3>
+<p>Datei ändern, speichern, im Launcher auf eine andere Seite wechseln und zurück. Deine Änderung ist da.</p>
+<p>Über zwei Dinge stolpert am Anfang fast jeder:</p>
+<ul><li><strong>JavaScript gehört immer in eine <code>.js</code>-Datei.</strong> <code>&lt;script&gt;</code> mit Code direkt im HTML und <code>onclick=&quot;…&quot;</code> sind gesperrt.</li><li><strong><code>fetch()</code> funktioniert nicht.</strong> Nimm <code>siccora.fetch()</code> und melde die Adresse in <code>plugin.json</code> an.</li></ul>
+<p>Eine Vorlage mit Symbol und Erklärungen liegt im Ordner <code>plugin-template</code> des <a href="https://github.com/sicco0803/siccora-launcher">Quellcodes</a>.</p>
+<h2 id="ein-nuetzliches-beispiel-einen-webdienst-aufrufen">Ein nützliches Beispiel: einen Webdienst aufrufen</h2>
+<p>Mehr braucht es nicht, um Daten aus dem Internet zu zeigen. In <code>plugin.json</code> die Adresse anmelden:</p>
+<pre data-lang="json"><code>"permissions": { "network": ["api.github.com"] }</code></pre>
+<p>In <code>app.js</code>:</p>
+<pre data-lang="js"><code>async function showLatest() {
+  const box = document.querySelector('#out');
+  try {
+    const r = await siccora.fetch('https://api.github.com/repos/sicco0803/siccora-launcher/releases/latest');
+    if (r.status !== 200) throw new Error(`Der Server hat mit ${r.status} geantwortet.`);
+    box.textContent = JSON.parse(r.body).name;
+  } catch (err) {
+    box.textContent = `Das hat nicht geklappt: ${err.message}`;
+  }
+}
+showLatest();</code></pre>
+<p>Bring Text aus dem Internet immer mit <code>textContent</code> auf die Seite, nie mit <code>innerHTML</code>.</p>
+<h2 id="testen">Testen</h2>
+<p>Im Entwicklermodus gelten für dein Plugin genau dieselben Grenzen wie später bei den Nutzern. Was hier läuft, läuft auch dort.</p>
+<p><strong>Während du entwickelst</strong></p>
+<ul><li>Der Launcher prüft den Ordner bei jedem Laden. Stimmt etwas in <code>plugin.json</code> nicht, steht es unter Einstellungen → Plugins.</li><li><p>Fehler in JavaScript siehst du zunächst nicht. Setz beim Entwickeln diese Zeilen an den Anfang von <code>app.js</code>, dann stehen sie auf der Seite:</p><pre data-lang="js"><code>const showError = (text) =&gt; document.body.append(Object.assign(document.createElement('pre'), { textContent: text }));
+addEventListener('error', (e) =&gt; showError(`${e.message} (${e.filename}:${e.lineno})`));
+addEventListener('unhandledrejection', (e) =&gt; showError(e.reason?.message || String(e.reason)));</code></pre></li></ul>
+<p><strong>Diese Liste vor dem Veröffentlichen durchgehen</strong></p>
+<ol><li><strong>Jedes Recht:</strong> Braucht das Plugin es wirklich? Weniger Rechte schaffen mehr Vertrauen.</li><li><strong>Erster Start:</strong> Plugin entfernen, neu installieren. Läuft es ohne gespeicherte Daten?</li><li><strong>Ohne Internet</strong> und mit falschem API-Schlüssel: Erscheint ein Satz, den man versteht?</li><li><strong>Abbrechen:</strong> Was passiert, wenn der Nutzer das Fenster zur Ordnerwahl schließt?</li><li><strong>Designs:</strong> Stell ein helles und ein dunkles ein, z. B. Light und Siccora Ember. Ist alles lesbar?</li><li><strong>Sprache:</strong> Stell den Launcher auf eine Sprache, die du nicht übersetzt hast. Es sollte Englisch erscheinen.</li><li><strong>Kleines Fenster:</strong> Ist nichts abgeschnitten?</li><li><strong>Die fertige Datei:</strong> Plugin-Datei erstellen, die DEV-Fassung entfernen und die <code>.scplugin</code> installieren wie ein Nutzer. Lies das Fenster mit den Rechten – würdest du zustimmen?</li><li><strong>Wenn möglich: das andere System.</strong> Windows und Linux benutzen verschiedene Browser-Techniken.</li></ol>
+<h2 id="veroeffentlichen">Veröffentlichen</h2>
+<h3 id="die-plugin-datei-erstellen">Die Plugin-Datei erstellen</h3>
+<ol><li>Erhöhe <code>version</code> in <code>plugin.json</code> (<code>1.0.0</code> → <code>1.0.1</code>). Der Katalog nimmt nur höhere Nummern an.</li><li><strong>Einstellungen → Plugins → Plugin-Datei erstellen …</strong> → deinen Ordner wählen.</li><li>Der Launcher prüft alles und zeigt Fehler, Warnungen und Rechte. Fehler musst du beheben.</li><li><code>&lt;id&gt;-&lt;version&gt;.scplugin</code> liegt jetzt neben deinem Ordner.</li></ol>
+<h3 id="weg-a-selbst-weitergeben">Weg A: selbst weitergeben</h3>
+<p>Lade die Datei hoch, wo du willst – GitHub, deine Webseite, Discord. Nutzer installieren sie über <strong>Einstellungen → Plugins → Plugin-Datei installieren …</strong>. Sie trägt die Markierung <em>Community</em>.</p>
+<h3 id="weg-b-in-den-katalog-entdecken">Weg B: in den Katalog („Entdecken“)</h3>
+<p>Dann findet jeder dein Plugin direkt im Launcher und installiert es mit einem Klick.</p>
+<ol><li>Leg dir ein kostenloses Konto bei <a href="https://github.com/">GitHub</a> an und ein <strong>öffentliches</strong> Repository für dein Plugin.</li><li>Dort: <strong>Releases → Create a new release</strong> → Version als Tag, z. B. <code>v1.0.0</code> → die <code>.scplugin</code>-Datei hineinziehen → veröffentlichen.</li><li>Klick die Datei im Release mit rechts an und kopiere den Link. Er sieht so aus: <code>https://github.com/du/dein-plugin/releases/download/v1.0.0/dein-plugin-1.0.0.scplugin</code></li><li>Öffne <a href="https://github.com/sicco0803/siccora-plugins/issues/new?template=submit-plugin.yml">Submit a plugin</a>, füge den Link ein, beschreib das Plugin in ein paar Worten (am besten auf Englisch) und schick es ab.</li><li>Eine automatische Prüfung antwortet dort innerhalb weniger Minuten. Klappt etwas nicht, steht da, was. Beheb es, bearbeite deine Einreichung, und die Prüfung läuft noch einmal.</li><li>Danach nimmt Siccora Studio das Plugin in den Katalog auf. Das macht ein Mensch und kann etwas dauern.</li></ol>
+<p><strong>Was geprüft wird:</strong> Dateiarten und Größe, Steckbrief und Rechte, kein Code aus dem Internet, keine versteckten Programme, ein Virenscan und ein Probelauf ohne Netz. Das filtert offensichtliche Probleme heraus, ist aber keine Garantie.</p>
+<p><strong>Updates</strong> gehen genauso, mit einer höheren Version. Nutzer sehen sie im Feld <strong>Updates</strong> auf der Startseite und unter „Entdecken“. Nur das Konto, das eine Plugin-ID zuerst eingereicht hat, kann dafür Updates veröffentlichen.</p>
+<p><strong>Rechte:</strong> Reiche nur ein, was du selbst geschrieben hast oder veröffentlichen darfst. Sag den Nutzern, welche Daten du wohin schickst. Halte dich an die Bedingungen der Dienste, die du aufrufst, und benutze Logos anderer Firmen nicht so, als käme das Plugin von ihnen.</p>
+<hr>
+<h1 id="nachschlagen">Nachschlagen</h1>
+<h2 id="wie-die-abschottung-funktioniert">Wie die Abschottung funktioniert</h2>
+<p>Dein Plugin läuft in einem abgeschotteten Rahmen im Launcher, mit eigener Herkunft und einer strengen Inhaltsrichtlinie (Content-Security-Policy). Praktisch heißt das:</p>
+<div class="guide-table"><table><thead><tr><th>Erlaubt</th><th>Nicht möglich</th></tr></thead><tbody><tr><td>Eigene <code>.js</code>, <code>.css</code>, Bilder und Schriften</td><td><code>&lt;script&gt;</code> mit Code im HTML, <code>onclick=&quot;…&quot;</code>, <code>eval</code>, <code>new Function</code></td></tr><tr><td>Über <code>window.siccora</code> mit dem Launcher sprechen</td><td><code>fetch</code>, XHR, WebSocket, <code>&lt;img src=&quot;https://…&quot;&gt;</code> – jeder direkte Netzzugriff</td></tr><tr><td>Bilder als <code>data:</code> und <code>blob:</code></td><td>Etwas von CDNs oder anderen Seiten laden</td></tr><tr><td>Eigener kleiner Speicher über <code>siccora.storage</code></td><td><code>localStorage</code>, <code>IndexedDB</code>, Cookies</td></tr><tr><td></td><td><code>&lt;iframe&gt;</code>, Worker, Aufklappfenster, <code>alert</code>/<code>confirm</code>, wegnavigieren</td></tr><tr><td></td><td>WebRTC, Kamera, Mikrofon, Zwischenablage</td></tr><tr><td></td><td>An die Epic-Anmeldung, Einstellungen des Launchers oder andere Plugins kommen</td></tr></tbody></table></div>
+<p>Alles, was die Abschottung verlässt, geht über <code>window.siccora</code>. Der Launcher prüft jeden Aufruf gegen die Rechte, die der Nutzer bestätigt hat. Baue statt <code>confirm()</code> eine eigene kleine Rückfrage in deine Seite, z. B. „zum Bestätigen zweimal klicken“.</p>
+<h2 id="plugin-json">plugin.json</h2>
+<pre data-lang="json"><code>{
+  "id": "my-plugin",
+  "name": "My Plugin",
+  "version": "1.0.0",
+  "author": "Your Name",
+  "description": "Short text users see before installing (max. 300 characters).",
+  "homepage": "https://github.com/you/my-plugin",
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "minLauncher": "1.2.0",
+  "permissions": { }
+}</code></pre>
+<div class="guide-table"><table><thead><tr><th>Feld</th><th>Pflicht</th><th>Hinweise</th></tr></thead><tbody><tr><td><code>id</code></td><td>ja</td><td>3–41 Zeichen: <code>a-z</code>, <code>0-9</code>, <code>-</code>. Muss über alle Versionen gleich bleiben.</td></tr><tr><td><code>name</code>, <code>author</code></td><td>ja</td><td>höchstens 60 Zeichen</td></tr><tr><td><code>version</code></td><td>ja</td><td><code>1.2.3</code></td></tr><tr><td><code>description</code></td><td>nein</td><td>höchstens 300 Zeichen</td></tr><tr><td><code>homepage</code></td><td>nein</td><td>muss mit <code>https://</code> beginnen</td></tr><tr><td><code>entry</code></td><td>nein</td><td>Startseite, Standard <code>index.html</code></td></tr><tr><td><code>icon</code></td><td>nein</td><td><code>.png</code>, <code>.svg</code>, <code>.webp</code>, <code>.jpg</code></td></tr><tr><td><code>minLauncher</code></td><td>nein</td><td>älteste Launcher-Version, mit der dein Plugin läuft</td></tr><tr><td><code>permissions</code></td><td>nein</td><td>siehe unten – bitte nur um das, was du brauchst</td></tr><tr><td><code>i18n</code></td><td>nein</td><td>übersetzte Texte, siehe unten</td></tr></tbody></table></div>
+<p>Der Launcher spricht acht Sprachen (<code>en</code>, <code>de</code>, <code>fr</code>, <code>es</code>, <code>it</code>, <code>pl</code>, <code>pt</code>, <code>nl</code>). Schreib die Haupttexte auf Englisch und ergänze Übersetzungen, wenn du magst. Fehlt eine, erscheint der Haupttext:</p>
+<pre data-lang="json"><code>"i18n": { "de": { "name": "Mein Plugin", "description": "Kurzer Text …", "labels": { "token": "Beispiel-Token" } } }</code></pre>
+<p><code>labels</code> übersetzt das <code>label</code> eines Schlüssels. Übersetzungen ändern nur Texte, nie Rechte.</p>
+<p>Unbekannte Felder oder Rechte werden abgelehnt. So kann niemand Rechte einschmuggeln, die erst ein späterer Launcher kennt.</p>
+<h2 id="rechte">Rechte</h2>
+<p>Das Installationsfenster zeigt jedes Recht in verständlichen Worten. Bittet ein Update um <strong>mehr</strong>, wird der Nutzer darauf hingewiesen.</p>
+<h3 id="network-webdienste-aufrufen"><code>network</code> – Webdienste aufrufen</h3>
+<pre data-lang="json"><code>"network": ["api.example.com", "cdn.example.com"]</code></pre>
+<p>Bis zu 10 Adressen. Nur <code>https</code>, Standard-Port, kein <code>nutzer:passwort@</code>. Kein <code>localhost</code>, keine IP-Adressen. <code>&quot;*.example.com&quot;</code> erlaubt jede Unteradresse von <code>example.com</code> (nicht <code>example.com</code> selbst), auch auf Ports ab 1024 – gedacht für Dateiserver, deren Name wechselt. Damit kommt man nie ins Heimnetz, es gehen keine Schlüssel dorthin, und geteilte Adressen (<code>*.github.io</code> …) werden abgelehnt. Nimm es nur, wenn es nicht anders geht. Aufrufe gehen über <code>siccora.fetch</code> (siehe unten); Weiterleitungen folgt der Launcher nicht von selbst.</p>
+<h3 id="secrets-api-schluessel-und-token"><code>secrets</code> – API-Schlüssel und Token</h3>
+<pre data-lang="json"><code>"secrets": [
+  { "name": "token", "label": "Example API token", "domains": ["api.example.com"],
+    "header": "Authorization", "format": "Bearer {value}" }
+]</code></pre>
+<p>Der <strong>Launcher</strong> fragt den Nutzer in einem eigenen Fenster nach dem Wert und speichert ihn sicher: unter Windows verschlüsselt mit DPAPI, unter Linux im Schlüsselbund des Systems (GNOME-Schlüsselbund, KWallet …), nie als Klartext. Ohne Schlüsselbund speichert Linux keine Token. Dein Plugin <strong>sieht den Wert nie</strong>. Du gibst <code>auth: &quot;token&quot;</code> an <code>siccora.fetch</code>, und der Launcher fügt die Kopfzeile hinzu, aber nur für die genannten <code>domains</code> (die auch unter <code>network</code> stehen müssen). <code>header</code> ist normalerweise <code>Authorization</code>, <code>format</code> ist <code>Bearer {value}</code> und muss <code>{value}</code> genau einmal enthalten. Bis zu 5 Schlüssel.</p>
+<h3 id="storage-einstellungen-merken"><code>storage</code> – Einstellungen merken</h3>
+<pre data-lang="json"><code>"storage": true</code></pre>
+<p>Ein kleiner Speicher für dein Plugin (JSON-Werte, zusammen höchstens 1 MB). Wird gelöscht, wenn das Plugin entfernt wird.</p>
+<h3 id="notify-kurze-hinweise"><code>notify</code> – kurze Hinweise</h3>
+<pre data-lang="json"><code>"notify": true</code></pre>
+<p>Zeigt unten im Launcher eine kurze Meldung (höchstens 200 Zeichen, höchstens eine alle 3 Sekunden).</p>
+<h3 id="folder-mit-dateien-arbeiten-die-der-nutzer-auswaehlt"><code>folder</code> – mit Dateien arbeiten, die der Nutzer auswählt</h3>
+<pre data-lang="json"><code>"folder": { "access": "readwrite", "types": ["png", "jpg", "tga"] }</code></pre>
+<ul><li><code>access</code>: <code>read</code> (lesen) oder <code>readwrite</code> (lesen und schreiben).</li><li><code>types</code>: Dateiendungen nur aus dieser Liste: <code>png jpg jpeg webp bmp gif tga tif tiff dds exr hdr txt csv json md log wav ogg mp3 flac fbx obj gltf glb</code>. Programme und Skripte sind nie möglich.</li></ul>
+<p>Der Nutzer wählt den Ordner oder die Dateien immer <strong>selbst</strong> im Fenster des Systems, nachdem der Launcher gesagt hat, was dein Plugin damit darf. Dein Plugin bekommt eine Kennung und einen Namen, nie den vollen Pfad. Regeln:</p>
+<ul><li>Windows, Programme, AppData, ganze Laufwerke und der Benutzerordner lassen sich nicht freigeben. Unter Linux gilt dasselbe für Systemordner (<code>/etc</code>, <code>/usr</code>, <code>/var</code> …), versteckte Ordner im Benutzerordner (<code>.config</code>, <code>.local</code>, <code>.ssh</code> …), <code>/home</code>, <code>/media</code> und eingehängte Laufwerke als Ganzes.</li><li>Versteckte Ordner und Dateien (Name beginnt mit einem Punkt, z. B. <code>.git</code> oder <code>.vscode</code>) lassen sich weder freigeben noch auflisten, lesen oder schreiben.</li><li>Verknüpfungen werden übersprungen; nichts außerhalb des freigegebenen Ordners ist erreichbar.</li><li>Wird eine Datei überschrieben, wandert das Original in den <strong>Papierkorb</strong>.</li><li>Der Zugriff endet, wenn der Launcher geschlossen oder dein Plugin ausgeschaltet wird.</li></ul>
+<p>⚠ Hat ein Plugin <code>folder</code> und <code>network</code> zugleich, bekommt der Nutzer eine deutliche Warnung, dass Dateien hochgeladen werden könnten. Kombiniere beides nur, wenn es wirklich sein muss.</p>
+<h2 id="die-siccora-schnittstelle">Die <code>siccora</code>-Schnittstelle</h2>
+<p>Alle Funktionen geben Promises zurück. Fehler kommen als normale <code>Error</code> mit einem Text, den man Nutzern zeigen kann.</p>
+<h3 id="grundlagen">Grundlagen</h3>
+<pre data-lang="js"><code>const info = await siccora.ready();   // { lang: "de", plugin: { id, name, version } } – einmal am Anfang
+await siccora.notify('Gespeichert!');  // braucht "notify"</code></pre>
+<h3 id="fetch-braucht-network"><code>fetch</code> (braucht <code>network</code>)</h3>
+<pre data-lang="js"><code>const r = await siccora.fetch('https://api.example.com/status', {
+  method: 'GET',                        // GET, POST, PUT, PATCH, DELETE
+  headers: { Accept: 'application/json' },
+  body: JSON.stringify({ a: 1 }),       // Text, höchstens 1 MB
+  auth: 'token',                        // freiwillig: Name eines Schlüssels
+  // bodyBase64: '…',                   // statt body: Inhalt einer Datei, höchstens 5 MB
+  // binary: true,                      // Antwort immer als Base64 (Bytes unverändert)
+});
+// r = { status, headers, body }        – Antworten als Text oder JSON
+// r = { status, headers, base64 }      – andere Antworten (höchstens 5 MB)
+// r = { status: 0, secretMissing: 'token' } – der Nutzer hat den Schlüssel noch nicht eingegeben
+const data = JSON.parse(r.body);</code></pre>
+<p>Grenze: 20 Aufrufe in 10 Sekunden. Cookies werden zwischen Aufrufen nicht behalten.</p>
+<h3 id="open-braucht-kein-recht"><code>open</code> (braucht kein Recht)</h3>
+<pre data-lang="js"><code>await siccora.open('https://example.com');   // der Launcher zeigt die Adresse und fragt; true, wenn geöffnet</code></pre>
+<h3 id="secret-braucht-secrets"><code>secret</code> (braucht <code>secrets</code>)</h3>
+<pre data-lang="js"><code>await siccora.secret.isSet('token');    // true / false – nie der Wert
+await siccora.secret.request('token');  // der Launcher fragt den Nutzer; true, wenn gespeichert
+await siccora.secret.clear('token');</code></pre>
+<h3 id="storage-braucht-storage"><code>storage</code> (braucht <code>storage</code>)</h3>
+<pre data-lang="js"><code>await siccora.storage.set('options', { size: 2048 });
+const o = await siccora.storage.get('options');   // null, wenn nicht vorhanden
+await siccora.storage.remove('options');
+const keys = await siccora.storage.keys();</code></pre>
+<h3 id="folder-und-files-brauchen-folder"><code>folder</code> und <code>files</code> (brauchen <code>folder</code>)</h3>
+<pre data-lang="js"><code>const dir = await siccora.folder.pick();          // { id, name, access } oder null bei Abbruch
+const list = await siccora.folder.list(dir.id, '', true);   // { items: [{ path, dir, size, mtime }], truncated }
+const { base64 } = await siccora.folder.read(dir.id, 'textures/rock.png');      // höchstens 20 MB
+await siccora.folder.write(dir.id, 'out/rock.png', base64, false);
+//   letzter Wert: false = Fehler, wenn vorhanden · true = Original in den Papierkorb · "unique" = rock_1.png …
+await siccora.folder.release(dir.id);             // Zugriff vorzeitig zurückgeben
+
+// Einzelne Dateien (Mehrfachauswahl), nur lesen. Mit einem Unterordner, dessen Name mit "_" beginnt,
+// gibt es zusätzlich Schreibrecht in genau diesem Unterordner neben den Dateien (steht in der Abfrage):
+const sel = await siccora.files.pick('_resized'); // { id, files: [{ path, size }], output: { id, name } | null }</code></pre>
+<p>Pfade sind immer relativ zum freigegebenen Ordner und benutzen <code>/</code>.</p>
+<h3 id="image-braucht-folder"><code>image</code> (braucht <code>folder</code>)</h3>
+<p>Der Launcher übernimmt die schwere Arbeit (Lanczos-Verfahren, 16 Bit und Transparenz bleiben erhalten). Du musst keine Megabytes durch die Abschottung schieben:</p>
+<pre data-lang="js"><code>await siccora.image.info(dir.id, 'rock.png');                 // { width, height, mode, format, bits }
+await siccora.image.thumb(dir.id, 'rock.png', 128);           // { base64, type } – kleine Vorschau als PNG
+await siccora.image.resize(dir.id, 'rock.png', '_resized/rock.png',
+  { width: 1024, height: 1024, unique: true });               // liefert { path, width, height, size, bits, sourceBits }
+// Ziel in einer anderen Freigabe (z. B. einzelne Datei -&gt; Ausgabeordner):
+await siccora.image.resize(sel.id, 'rock.png', 'rock.png', { width: 512, height: 512 }, sel.output.id);</code></pre>
+<p>Eingabe: png, jpg, webp, bmp, tga, tif, gif. Ausgabe: png, jpg, webp, tga, tif, bmp (nach Dateiendung). Höchstens 16384 Pixel.</p>
+<p>Zusätzliche Schalter für Spieltexturen (alle normalerweise aus):</p>
+<div class="guide-table"><table><thead><tr><th>Schalter</th><th>Wirkung</th></tr></thead><tbody><tr><td><code>separateAlpha: true</code></td><td>Der Alphakanal ist eine eigene Maske: Die Farbe bleibt erhalten, auch wo Alpha 0 ist</td></tr><tr><td><code>normal: true</code></td><td>Normal-Map: Die Vektoren werden wieder auf Länge 1 gebracht</td></tr><tr><td><code>wrap: true</code></td><td>Kachelbare Textur: Die Ränder werden mit der gegenüberliegenden Seite berechnet, keine Naht</td></tr></tbody></table></div>
+<p>16-Bit-Farbe bleibt bei PNG → PNG erhalten, 16-Bit-Graustufen bei PNG und TIFF. Sonst hat das Ergebnis 8 Bit – vergleiche <code>bits</code> mit <code>sourceBits</code>.</p>
+<h2 id="aussehen-und-sprache">Aussehen und Sprache</h2>
+<p>Der Launcher lädt sein Grundaussehen vor deinem. So passt ein Plugin ohne Mehrarbeit dazu:</p>
+<ul><li>Klassen: <code>.sc-card</code>, <code>.sc-btn</code>, <code>.sc-btn.ghost</code>, <code>.sc-btn.danger</code>, <code>.sc-muted</code></li><li>Farben: <code>--sc-bg</code>, <code>--sc-surface</code>, <code>--sc-raised</code>, <code>--sc-line</code>, <code>--sc-ink</code>, <code>--sc-muted</code>, <code>--sc-faint</code>, <code>--sc-brand</code>, <code>--sc-amber</code>, <code>--sc-ok</code>, <code>--sc-warn</code>, <code>--sc-bad</code></li><li>Schriften: <code>--sc-font-display</code>, <code>--sc-font-body</code> (wie im Design des Nutzers)</li><li>Formen: <code>.sc-btn</code>, <code>.sc-card</code> und Formularfelder übernehmen Ecken, Füllungen und Ränder von selbst aus dem Design.</li><li>Hintergrund: Plugins sind durchsichtig, der Hintergrund des Designs scheint durch. Male nicht die ganze Seite mit <code>--sc-bg</code> aus, und lass lieber einen inneren Bereich scrollen, statt eine feste Leiste mit Hintergrund zu bauen.</li></ul>
+<p>Dein eigenes CSS gewinnt immer. Für Texte liest du <code>info.lang</code> aus <code>siccora.ready()</code> (<code>de</code>, <code>en</code>, <code>fr</code>, <code>es</code>, <code>it</code>, <code>pl</code>, <code>pt</code>, <code>nl</code>) und nimmst sonst Englisch.</p>
+<h2 id="grenzen">Grenzen</h2>
+<div class="guide-table"><table><tbody><tr><td>Plugin-Datei</td><td>20 MB</td></tr><tr><td>Entpackt / Anzahl Dateien</td><td>50 MB / 500 Dateien</td></tr><tr><td>Erlaubte Dateien</td><td><code>.html .htm .js .mjs .css .json .png .jpg .jpeg .gif .svg .webp .ico .woff .woff2 .ttf .otf .txt .md</code></td></tr><tr><td>Speicher</td><td>1 MB</td></tr><tr><td><code>fetch</code></td><td>1 MB senden, 5 MB empfangen, 20 Aufrufe in 10 s</td></tr><tr><td>Ordner lesen / schreiben</td><td>20 MB / 200 MB je Datei, 5000 Einträge je Liste</td></tr></tbody></table></div>
+<p>Programme werden abgelehnt, auch umbenannte (z. B. eine <code>.exe</code>, die als <code>.png</code> gespeichert ist).</p>
+<h2 id="packen-und-updates-genauer">Packen und Updates genauer</h2>
+<p><strong>Einstellungen → Plugins → Plugin-Datei erstellen …</strong> macht Folgendes. Der Launcher</p>
+<ol><li>lässt weg, was nur fürs Entwickeln da ist (versteckte Dateien und Ordner wie <code>.git</code>, <code>node_modules</code>, <code>Thumbs.db</code>, ältere <code>.scplugin</code>-Dateien),</li><li>führt genau die Prüfungen aus, die auch beim Installieren laufen, dazu die Inhaltsprüfung unten,</li><li>zeigt dir Ergebnis und Rechte – Auffälligkeiten werden genannt, Fehler stoppen,</li><li>schreibt <code>&lt;id&gt;-&lt;version&gt;.scplugin</code> neben deinen Ordner und prüft die fertige Datei noch einmal, so wie es der Launcher eines Nutzers tun würde.</li></ol>
+<p>Ohne Launcher (z. B. in einem Skript) macht <code>python packaging/pack_plugin.py pfad\zu\my-plugin</code> aus dem Quellcode dasselbe.</p>
+<h3 id="der-plugin-katalog-entdecken">Der Plugin-Katalog („Entdecken“)</h3>
+<p><strong>Einstellungen → Plugins → Entdecken</strong> zeigt Plugins, die die automatischen Prüfungen bestanden haben. So funktioniert er:</p>
+<ul><li>Die Liste ist signiert. Der Launcher zeigt nur eine Liste mit gültiger Signatur und geht nie auf eine ältere zurück als die, die er schon hat.</li><li>Jeder Eintrag nennt die genaue Datei (Größe und SHA-256) und die Rechte. Beim Installieren lädt der Launcher die Datei (nur von GitHub), prüft, ob sie genau zur Liste passt, und führt dann dieselben Prüfungen aus wie bei jeder Plugin-Datei. Der Nutzer bestätigt die Rechte trotzdem.</li><li>Drei Abzeichen: <strong>Automatisch geprüft</strong> (alle automatischen Prüfungen bestanden), <strong>Von Siccora geprüft</strong> (zusätzlich von Siccora Studio angesehen; dafür braucht es eine zweite Signatur mit einem Schlüssel, der den Rechner von Siccora Studio nie verlässt) und <strong>Offiziell</strong> (von Siccora Studio entwickelt und signiert).</li><li>Die Sperrliste gilt auch für Plugins aus dem Katalog.</li><li>Notschalter: Wird der Schlüssel des Katalogs je gestohlen, widerruft ihn Siccora Studio mit dem Offline-Schlüssel. Der Launcher prüft das vor jeder Installation aus dem Katalog, merkt sich einen Widerruf dauerhaft und installiert nichts aus dem Katalog, wenn er nicht prüfen kann. Schon installierte Plugins bleiben; schädliche werden über die Sperrliste gestoppt.</li></ul>
+<h3 id="inhaltspruefung">Inhaltsprüfung</h3>
+<p>Beim Packen, beim Installieren und im Entwicklermodus schaut sich der Launcher auch den Code deines Plugins an.</p>
+<p><strong>Abgelehnt</strong> wird, was ein ehrliches Plugin nie braucht:</p>
+<ul><li>Code aus dem Internet nachladen (<code>&lt;script src=&quot;https://…&quot;&gt;</code>, <code>import(&quot;https://…&quot;)</code>, <code>@import</code> eines fremden Stylesheets, <code>importScripts</code>). Alles, was dein Plugin ausführt, muss im Plugin stecken.</li><li>Ein Programm oder Archiv, das als Text versteckt ist (Base64 oder Hex, das wie eine <code>.exe</code>, ELF- oder ZIP-Datei beginnt).</li></ul>
+<p><strong>Als Warnung</strong> erscheint – bei dir beim Packen, bei Nutzern beim Installieren:</p>
+<ul><li>Text als Code ausführen (<code>eval</code>, <code>new Function</code>, <code>setTimeout(&quot;…&quot;)</code>); das ist ohnehin gesperrt,</li><li>verschleierter Code (typisch für Verschleierungs-Werkzeuge); normal verkleinerter Code ist in Ordnung,</li><li>Internetadressen im Code, die nicht unter <code>network</code> stehen,</li><li>WebAssembly und einzelne Dateien über 5 MB.</li></ul>
+<p>Keine Prüfung kann beweisen, dass Code harmlos ist. Der eigentliche Schutz bleiben die Abschottung und die Rechte.</p>
+<p>Beim Installieren prüft der Launcher Art und Größe jeder Datei, den Steckbrief, die Sperrliste und lässt, falls vorhanden, Windows Defender laufen. Danach merkt er sich eine Prüfsumme: Ändert jemand später die Dateien auf der Festplatte, ist das Plugin gesperrt, bis es neu installiert wird.</p>
+<p><strong>Updates:</strong> <code>version</code> erhöhen, packen, weitergeben. Eine neuere Datei aktualisiert das Plugin; der Nutzer sieht die neue Version und wird gewarnt, wenn sie mehr Rechte will. Gespeicherte Einstellungen bleiben. Schlüssel bleiben auch, außer deine neue Version meldet sie nicht mehr an oder würde sie anders verschicken (anderer Server, Header oder Aufbau) – dann gibt der Nutzer sie neu ein. Ändert sich <code>author</code>, werden alle Schlüssel gelöscht.</p>
+<h2 id="sperrliste">Sperrliste</h2>
+<p>Stellt sich ein Plugin als schädlich heraus, kann Siccora Studio es oder eine einzelne Version sperren. Der Launcher prüft die Liste <code>plugin-blocklist.json</code> im Quellcode des Launchers alle paar Stunden und schaltet gesperrte Plugins aus. Die Liste kann nur sperren, nie etwas einschalten.</p>
+<h2 id="offizielle-plugins">Offizielle Plugins</h2>
+<p>Plugins, die <strong>Siccora Studio</strong> signiert hat (z. B. <em>Map Doctor</em>), sind als <strong>Offiziell</strong> markiert und dürfen einen Teil in Python enthalten (Recht <code>native</code>), der mit vollen Rechten läuft, zum Beispiel um ein Unreal DevKit zu starten. Der Launcher prüft die Signatur beim Installieren und bei jedem Laden; jede Änderung an den Dateien macht sie ungültig. Diese Stufe gibt es nicht für andere Entwickler und nie im Entwicklermodus.</p>
+<p>Offizielle Plugins können außerdem eine kleine Leiste am unteren Rand zeigen, die beim Seitenwechsel stehen bleibt (<code>dock</code>), und einen Teil ihrer Seite für ein eigenes Fensterelement reservieren (<code>siccora.area</code>).</p>
+<h2 id="wenn-etwas-nicht-klappt">Wenn etwas nicht klappt</h2>
+<ul><li><strong>Mein Skript läuft nicht</strong> – Code im HTML ist gesperrt: Leg ihn in eine <code>.js</code>-Datei und verbinde Knöpfe dort statt mit <code>onclick=&quot;…&quot;</code>.</li><li><strong>Aus dem Internet kommt nichts</strong> – nimm <code>siccora.fetch</code> und trag die Adresse unter <code>network</code> ein.</li><li><strong>„Unbekannte Felder“ oder „Unbekannte Rechte“</strong> – prüf die Schreibweise in <code>plugin.json</code>; Unbekanntes wird abgelehnt.</li><li><strong>Datei geändert, jetzt ist das Plugin gesperrt</strong> – installierte Plugins haben eine Prüfsumme. Installier die <code>.scplugin</code> neu oder arbeite im Entwicklermodus.</li><li><strong>Ich brauche <code>confirm()</code></strong> – gibt es in der Abschottung nicht; bau eine kleine Rückfrage in deine Seite.</li></ul>

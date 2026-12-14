@@ -1,0 +1,13 @@
+{
+  "id": "my-plugin",
+  "name": "My Plugin",
+  "version": "1.0.0",
+  "author": "Your Name",
+  "description": "Short text that users see before installing.",
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "permissions": {
+    "storage": true,
+    "notify": true
+  }
+}

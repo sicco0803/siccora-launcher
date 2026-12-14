@@ -1,0 +1,100 @@
+/* @design
+   name:    Cinematic
+   base:    modern
+   light:   no
+   order:   20
+   extras:  hero menu
+*/
+/* Cinematic: near black, artwork in front, slim icon bar, title image on the home page.
+   Every rule here starts with :root[data-theme="..."] so it only applies to this design.
+   Guide: DESIGNS.md */
+
+:root[data-theme="cinematic"] {
+  --bg: #09090C;
+  --surface: #121217;
+  --raised: #1B1B22;
+  --line: #2B2B35;
+  --line-soft: #1E1E26;
+  --ink: #F4F4F7;
+  --muted: #A6A6B3;
+  --faint: #7B7B88;
+  --brand: #F0A93A;
+  --amber: #F6C068;
+  --on-brand: #1A1206;
+  --ok: #62CF94;
+  --radius: 12px;
+  --rail: 72px;
+}
+
+/* Slim icon bar - expands with labels on hover (over the content) */
+:root[data-theme="cinematic"] body { grid-template-columns: var(--rail) minmax(0, 1fr); }
+:root[data-theme="cinematic"] .side {
+  width: var(--rail); position: relative; z-index: 40; overflow: hidden; background: #0B0B0F; border-right-color: #17171E;
+  transition: width .22s var(--ease), box-shadow .22s;
+}
+:root[data-theme="cinematic"] .side:hover, :root[data-theme="cinematic"] .side:has(:focus-visible) {
+  width: 224px; box-shadow: 18px 0 48px rgba(0, 0, 0, .6);
+}
+:root[data-theme="cinematic"] .brand { padding: 0 22px 22px; white-space: nowrap; }
+:root[data-theme="cinematic"] nav { padding: 0 12px; }
+:root[data-theme="cinematic"] .nav { padding: 10px 12px; gap: 14px; }
+:root[data-theme="cinematic"] .nav .ico { width: 22px; height: 22px; }
+:root[data-theme="cinematic"] :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot, .mini) { transition: opacity .15s; }
+:root[data-theme="cinematic"] .side:not(:hover):not(:has(:focus-visible)) :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot, .mini) {
+  opacity: 0; pointer-events: none;
+}
+:root[data-theme="cinematic"] .side .count { position: absolute; left: 30px; top: 3px; margin: 0; font-size: 10px; padding: 0 5px; }
+:root[data-theme="cinematic"] .nav[data-view="downloads"] { position: relative; }
+:root[data-theme="cinematic"] .side:is(:hover, :has(:focus-visible)) .count { position: static; margin-left: auto; }
+:root[data-theme="cinematic"] #acc-open { padding-left: 17px; margin: 0 12px; }
+:root[data-theme="cinematic"] .acc-foot { margin-left: 24px; white-space: nowrap; }
+
+/* Option "Always expand menu": fixed width with labels, nothing expands or collapses */
+:root[data-theme="cinematic"][data-menu="open"] { --rail: 224px; }
+:root[data-theme="cinematic"][data-menu="open"] .side,
+:root[data-theme="cinematic"][data-menu="open"] .side:is(:hover, :has(:focus-visible)) { width: var(--rail); box-shadow: none; transition: none; }
+:root[data-theme="cinematic"][data-menu="open"] .side :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot, .mini) {
+  opacity: 1 !important; pointer-events: auto !important;  /* beats the rule for the collapsed bar */
+}
+:root[data-theme="cinematic"][data-menu="open"] .count { position: static; margin-left: auto; }
+
+/* Large page title */
+:root[data-theme="cinematic"] .bar h1 { font-size: 30px; font-weight: 800; }
+
+/* Tiles: artwork in front, no border */
+:root[data-theme="cinematic"] :is(.tile, .card) { border-color: transparent; background: var(--surface); }
+:root[data-theme="cinematic"] :is(.tile, .card):hover { border-color: var(--line); }
+:root[data-theme="cinematic"] .tile .img img, :root[data-theme="cinematic"] .card .img img { transition: transform .6s var(--ease), filter .3s; }
+:root[data-theme="cinematic"] :is(.tile, .card):hover .img img { transform: scale(1.05); }
+:root[data-theme="cinematic"] .status-box { background: var(--surface); border-color: transparent; }
+
+/* Home page: big "Continue" title image */
+:root[data-theme="cinematic"] .hero {
+  display: block; position: relative; flex: none; height: clamp(190px, 30vh, 340px); border-radius: 16px; overflow: hidden;
+  background: radial-gradient(120% 140% at 15% 0%, #3A2C5E 0%, transparent 55%), radial-gradient(120% 140% at 100% 100%, #5A3A12 0%, transparent 55%), #15151D;
+}
+:root[data-theme="cinematic"] .hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 30%;
+  transition: transform 1.2s var(--ease); }
+:root[data-theme="cinematic"] .hero:hover > img { transform: scale(1.03); }
+:root[data-theme="cinematic"] .hero::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(9, 9, 12, .92) 0%, rgba(9, 9, 12, .55) 40%, rgba(9, 9, 12, 0) 75%),
+              linear-gradient(0deg, rgba(9, 9, 12, .7) 0%, rgba(9, 9, 12, 0) 45%); }
+:root[data-theme="cinematic"] .hero-body { position: absolute; left: clamp(20px, 3vw, 40px); bottom: clamp(18px, 3vh, 34px); right: 30%;
+  z-index: 1; display: flex; flex-direction: column; gap: 6px; }
+:root[data-theme="cinematic"] .hero-kicker { color: var(--brand); font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+:root[data-theme="cinematic"] .hero-title { margin: 0; font: 800 clamp(26px, 3.2vw, 44px)/1.05 var(--font-display); letter-spacing: -.02em; color: #fff;
+  text-shadow: 0 2px 20px rgba(0, 0, 0, .5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme="cinematic"] .hero-row { display: flex; align-items: center; gap: 14px; margin-top: 8px; flex-wrap: wrap; }
+:root[data-theme="cinematic"] .hero-row .btn { padding: 10px 26px; font-size: 14px; border-radius: 9px; }
+:root[data-theme="cinematic"] .hero-sub { color: rgba(255, 255, 255, .75); font-size: 13px; }
+:root[data-theme="cinematic"] .home-main { gap: clamp(14px, 2.4vh, 28px); }
+/* With the title image not everything fits the window height: tiles keep their image height, the page scrolls */
+:root[data-theme="cinematic"] .home { min-height: 0; }
+:root[data-theme="cinematic"] .home-main > section:not(.hero) { flex: none; }
+:root[data-theme="cinematic"] :is(#home-free, .home-main > section > .tiles) { flex: none; }
+:root[data-theme="cinematic"] #home-free > * { flex: 1 1 0; min-width: 0; }
+:root[data-theme="cinematic"] .home .tile .img, :root[data-theme="cinematic"] .home .tile.free .img { flex: none; height: clamp(130px, 17vh, 190px); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme="cinematic"] .side, :root[data-theme="cinematic"] .hero > img { transition: none; }
+}

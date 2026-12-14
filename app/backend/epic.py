@@ -17,7 +17,7 @@ import requests
 from legendary.core import LegendaryCore
 
 from . import plat
-from . import debuglog
+from . import debuglog, egl_v2, engine_plugin
 from .i18n import tr
 
 DATA_DIR = plat.data_dir()
@@ -217,6 +217,13 @@ class EpicService:
                 e = {**e, "AppVersion": version}
             result[e["AppName"]] = {"path": e["InstallLocation"], "version": e["AppVersion"], "source": "egl"}
             egl_time[e["AppName"]] = changed
+        # der neue Epic Launcher (er ersetzt den alten); Reste des alten gelten nur, wenn sie juenger sind
+        for app, item in egl_v2.items().items():
+            if app in result and egl_time[app] > item["_changed"]:
+                continue
+            result[app] = {"path": item["InstallLocation"], "version": item["AppVersionString"], "source": "egl",
+                           "eglNew": True}
+            egl_time[app] = item["_installed"]
         # direkt lesen: die Download-Prozesse schreiben die Datei, unser Core-Objekt merkt das nicht
         lgd_dir = self.core.lgd.path
         try:
@@ -235,6 +242,8 @@ class EpicService:
             # inEgl: der Epic Launcher fuehrt dieselbe Installation ebenfalls (fuer Hinweise in der Oberflaeche)
             result[app] = {"path": ig["install_path"], "version": ig["version"], "source": "legendary",
                            "inEgl": bool(egl and _same_dir(egl["path"], ig["install_path"]))}
+            if result[app]["inEgl"] and egl.get("eglNew"):
+                result[app]["eglNew"] = True
         return result
 
     def heroic_installed(self):
@@ -438,12 +447,14 @@ class EpicService:
     def _with_install_state(self, data):
         inst = self.installed()
         acks = _load("version_ack.json", {})
+        versions = None  # Epics aktuelle Versionen (fuer das Fab-Plugin der Engines), nur bei Bedarf gelesen
         options = _load("options.json", {})  # von components.refresh_options im Hintergrund ermittelt
         for item in data["items"]:
             local = inst.get(item["appName"])
             item["installed"] = bool(local)
             item["source"] = local["source"] if local else None
             item["inEgl"] = bool(local) and (local["source"] == "egl" or local.get("inEgl", False))
+            item["eglNew"] = bool(local and local.get("eglNew"))  # neuer Epic Launcher: bekommt keine Rueckmeldung
             item["path"] = local["path"] if local else None
             item["version"] = local["version"] if local else None
             item["updateAvailable"] = bool(local and item.get("latest") and local["version"] != item["latest"]
@@ -454,6 +465,9 @@ class EpicService:
             if item["kind"] == "engine" and local:
                 item["plugins"] = sorted(n.split("_")[0] for n, v in inst.items()
                                          if v["path"] == local["path"] and n != item["appName"])
+                if versions is None:
+                    versions = _load("asset_versions.json", {}).get("versions") or {}
+                item["fabPlugin"] = engine_plugin.status(item["appName"], local["path"], versions) if plat.WINDOWS else None
         return data
 
     # --- Fab-Bibliothek -------------------------------------------------------

@@ -1,0 +1,10 @@
+/* @design
+   name:    Siccora Classic
+   base:    siccora
+   light:   no
+   order:   1
+   extras:
+*/
+/* Siccora Classic (the default until 2026-12-06): everything is already in styles.css, nothing to do here.
+   Every rule here starts with :root[data-theme="..."] so it only applies to this design.
+   Guide: DESIGNS.md */

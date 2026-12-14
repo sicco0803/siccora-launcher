@@ -125,6 +125,20 @@ def linux_support(kind, files):
     return "none"
 
 
+def _in_windows_kit(target):
+    """Liegt das Ziel in einem DevKit bzw. einer Engine fuer Windows (unter Linux ueber Proton gestartet)?
+    Dann zaehlen die Windows-Dateien - die Linux-Pruefung waere dort falsch."""
+    cur = os.path.abspath(target)
+    while True:
+        binaries = os.path.join(cur, "Engine", "Binaries")
+        if os.path.isdir(binaries):
+            return os.path.isdir(os.path.join(binaries, "Win64")) and not os.path.isdir(os.path.join(binaries, "Linux"))
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
+
+
 def plan(service, asset_id, artifact_id, target):
     item = service.fab_item(asset_id)
     if not item:
@@ -157,7 +171,7 @@ def plan(service, asset_id, artifact_id, target):
         "downloadMb": 0 if src else sum(c.file_size for c in manifest.chunk_data_list.elements) / 1024 / 1024,
         # kommt nicht ueber Epics Asset-Liste: der Download braucht diese Angaben
         "viaFab": {"asset": item["id"], "namespace": item["namespace"], "title": item["title"]} if via_fab else None,
-        "linux": None if os.name == "nt" else linux_support(kind, [rel for rel, _ in pairs] or list(files)),
+        "linux": None if os.name == "nt" or _in_windows_kit(target) else linux_support(kind, [rel for rel, _ in pairs] or list(files)),
     }
 
 

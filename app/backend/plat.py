@@ -30,6 +30,49 @@ def detached_kwargs():
     return {"start_new_session": True}
 
 
+def start_detached(args, **kwargs):
+    """Programm starten, das unabhaengig vom Launcher weiterlaeuft (Editor, Spiel).
+    Linux: ein Hintergrund-Thread wartet auf das Ende und raeumt den Prozess ab - sonst bleibt
+    nach dem Beenden ein Zombie ("<defunct>") stehen, der als "laeuft noch" zaehlt."""
+    proc = subprocess.Popen(args, close_fds=True, **detached_kwargs(), **kwargs)
+    if not WINDOWS:
+        import threading
+        threading.Thread(target=proc.wait, daemon=True).start()
+    return proc
+
+
+def long_path(path):
+    """Windows: Pfad ohne 260-Zeichen-Grenze (DevKits haben sehr tiefe Ordner). Linux kennt die Grenze nicht."""
+    path = os.path.abspath(path)
+    if not WINDOWS or path.startswith("\\\\?\\"):
+        return path
+    return "\\\\?\\" + path
+
+
+def same_volume(src, dst):
+    """Liegen beide Pfade auf demselben Laufwerk (Windows) bzw. Dateisystem (Linux)? Dann geht
+    Verschieben sofort per Umbenennen. dst muss noch nicht existieren - es zaehlt der naechste vorhandene Ordner."""
+    if WINDOWS:
+        return os.path.splitdrive(src)[0].lower() == os.path.splitdrive(dst)[0].lower()
+    probe = os.path.abspath(dst)
+    while not os.path.exists(probe) and os.path.dirname(probe) != probe:
+        probe = os.path.dirname(probe)
+    try:
+        return os.stat(src).st_dev == os.stat(probe).st_dev
+    except OSError:
+        return False
+
+
+def _zombie(pid):
+    """Schon beendet, nur noch nicht abgeraeumt (Zustand Z/X in /proc/<pid>/stat)?"""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            stat = f.read()
+        return stat[stat.rindex(b")") + 2:stat.rindex(b")") + 3] in (b"Z", b"X")
+    except (OSError, ValueError):
+        return False
+
+
 def data_dir():
     """Eigener Datenordner. Windows: %LOCALAPPDATA%\\SiccoraLauncher (wie bisher).
     Linux: $XDG_DATA_HOME/SiccoraLauncher, sonst ~/.local/share/SiccoraLauncher."""
@@ -102,6 +145,8 @@ def process_names():
         # Pro Prozess ALLE Namen sammeln - Schutzpruefungen ("Editor offen?") sollen im Zweifel
         # anschlagen: die echte Programmdatei (vom Kernel, nicht faelschbar), der Name aus der
         # Befehlszeile (Startskripte, umbenannte Aufrufe) und comm (auf 15 Zeichen gekuerzt).
+        if _zombie(pid):
+            continue  # beendet - darf keine Schutzpruefung ("Editor offen?") ausloesen
         found = set()
         try:
             found.add(os.path.basename(os.readlink(f"/proc/{pid}/exe")).removesuffix(" (deleted)"))

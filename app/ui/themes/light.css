@@ -1,0 +1,37 @@
+/* @design
+   name:    Light
+   name-de: Hell
+   name-es: Claro
+   name-fr: Clair
+   name-it: Chiaro
+   name-nl: Licht
+   name-pl: Jasny
+   name-pt: Claro
+   base:    modern
+   light:   yes
+   order:   30
+   extras:
+*/
+/* Light: cool white.
+   Every rule here starts with :root[data-theme="..."] so it only applies to this design.
+   Guide: DESIGNS.md */
+
+:root[data-theme="light"] {
+  --bg: #F2F4F7;
+  --surface: #FFFFFF;
+  --raised: #EDF0F4;
+  --line: #D6DBE3;
+  --line-soft: #E5E8EE;
+  --ink: #14171D;
+  --muted: #586070;
+  --faint: #868E9C;
+  --brand: #C47A12;
+  --amber: #B06C0C;
+  --on-brand: #FFFFFF;
+  --ok: #1E8449;
+  --danger: #C2412A;
+  --side: #FAFBFC;
+  --art-a: #D9DEF7;
+  --art-b: #F6E2C2;
+  --art-base: #EEF0F6;
+}

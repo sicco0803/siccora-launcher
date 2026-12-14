@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 
-from . import debuglog
+from . import debuglog, egl_v2, engine_plugin
 from .epic import DATA_DIR, legendary_dir, write_json
 from . import settings
 from .fab_install import copy_into_place
@@ -66,7 +66,8 @@ RE_PRUNED = re.compile(r"^PRUNED (\d+) (\d+)")
 RE_SERVER = re.compile(r"\b[a-z][a-z0-9+.-]*://\S+|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|cloud|gg)\b(?:[/:]\S*)?", re.I)
 
 ACTION_LABEL = {"install": "Installieren", "update": "Update", "uninstall": "Deinstallieren", "repair": "Reparieren",
-                "fab": "Fab-Asset", "modify": "Komponenten ändern", "adopt": "Übernehmen", "move": "Verschieben"}
+                "fab": "Fab-Asset", "modify": "Komponenten ändern", "adopt": "Übernehmen", "move": "Verschieben",
+                "engineplugin": "Fab-Plugin"}
 
 
 class Downloads:
@@ -88,6 +89,10 @@ class Downloads:
         with self._lock:
             if any(j["appName"] == app_name and j["status"] in OPEN for j in self._jobs):
                 return {"error": tr("{title} ist bereits in der Liste (ggf. pausiert – dort fortsetzen).", title=title)}
+            # Fab-Plugin und Engine teilen sich einen Ordner: nie gleichzeitig daran arbeiten
+            other = engine_plugin.engine_for(app_name) if action == "engineplugin" else engine_plugin.app_for(app_name)
+            if other and any(j["appName"] == other and j["status"] in OPEN for j in self._jobs):
+                return {"error": tr("Für diese Engine läuft gerade ein anderer Auftrag – bitte warten, bis er fertig ist.")}
             job = {"id": next(self._ids), "action": action, "label": label or ACTION_LABEL[action], "fab": fab,
                    "components": components,  # {"selected": [...], "removed": [...], "adding": bool}
                    "appName": app_name, "title": title, "basePath": base_path, "fromEgl": from_egl,
@@ -239,7 +244,7 @@ class Downloads:
             same = lambda a, b: os.path.normcase(os.path.abspath(a or "")) == os.path.normcase(os.path.abspath(b or ""))
             if mv.get("to") and same(current, mv.get("from")) and not same(mv["to"], mv["from"]) \
                     and os.path.isdir(mv["to"]) and os.path.isdir(mv["from"]):
-                shutil.rmtree("\\\\?\\" + os.path.abspath(mv["to"]), ignore_errors=True)
+                shutil.rmtree(plat.long_path(mv["to"]), ignore_errors=True)
                 job["message"] = "Abgebrochen – das Original ist unverändert, die halbe Kopie wurde gelöscht."
             else:
                 job["message"] = "Abgebrochen."
@@ -254,6 +259,9 @@ class Downloads:
         elif job["action"] == "install" and _is_partial_install(job):
             shutil.rmtree(job["installPath"], ignore_errors=True)
             job["message"] = "Abgebrochen – halbfertige Installation gelöscht."
+        elif job["action"] == "engineplugin":
+            engine_plugin.clear(job["basePath"])
+            job["message"] = "Abgebrochen – Zwischendateien gelöscht."
         elif job["action"] in ("update", "repair", "modify"):
             job["message"] = ("Abgebrochen – die Installation ist evtl. unvollständig. "
                               "Bitte später „Update“ oder „Prüfen“ ausführen.")
@@ -296,6 +304,8 @@ class Downloads:
     def _run(self, job):
         if job["action"] == "fab":
             return self._run_fab(job)
+        if job["action"] == "engineplugin":
+            return self._run_engine_plugin(job)
         if job["action"] == "modify":
             return self._run_modify(job)
         if job["action"] == "adopt":
@@ -322,6 +332,8 @@ class Downloads:
         if job["action"] == "uninstall":
             job["message"] = "Entferne Dateien …"
             ok = self._exec(job, LEGENDARY + ["-y", "uninstall", app])
+            if ok and engine_plugin.app_for(app) and job.get("removePath"):
+                engine_plugin.remove_leftover(job["removePath"])
         else:
             args = ["-y", "install", app, "--skip-sdl", "--skip-dlcs"]
             if job["action"] == "install" and job["basePath"]:
@@ -449,6 +461,47 @@ class Downloads:
             ("download", False): "Fertig: {copied} Dateien kopiert.",
         }[(source, bool(skipped))]
         job["msgVars"] = {"copied": copied, "skipped": skipped}
+
+    def _run_engine_plugin(self, job):
+        """Fab-Plugin einer Engine: in einen Zwischenordner laden, dann nur Engine/Plugins/Fab austauschen."""
+        app, engine = job["appName"], job["basePath"]
+        base, staged = engine_plugin.staging(engine, app)
+        if not job.get("staged"):
+            if not job.get("started"):  # Reste eines frueheren Versuchs nie mitverwenden
+                engine_plugin.clear(engine)
+                try:
+                    os.remove(os.path.join(legendary_dir(), "tmp", f"{app}.resume"))
+                except OSError:
+                    pass
+                job["started"] = True
+            job["message"] = "Bereite Download vor …"
+            ok = self._exec(job, LEGENDARY + ["-y", "download", app, "--skip-sdl", "--base-path", base,
+                                              "--game-folder", app] + _workers())
+            if self._stopped(job):
+                return
+            if not ok or not os.path.isdir(staged):
+                problems = [line for line in job["log"] if RE_PROBLEM.search(line)]
+                return self._fail(job, problems[-1] if problems else "Download fehlgeschlagen.")
+            job["staged"] = True
+        job["message"] = "Ersetze das Plugin …"
+        with self._lock:  # ein Abbruch ab hier wirkt nicht mehr (dauert nur einen Augenblick)
+            if job["status"] == "running":
+                try:
+                    engine_plugin.swap(engine, app)
+                    job["status"], job["progress"], job["message"] = "done", 100.0, "Fertig."
+                    return
+                except engine_plugin.PluginMismatch as e:
+                    debuglog.log("job", "Fab-Plugin passt nicht", app=app, text=str(e))
+                    engine_plugin.clear(engine)
+                    job["staged"] = job["started"] = False
+                    msg = "Der Download passt nicht zu dieser Engine – es wurde nichts verändert."
+                except OSError as e:
+                    debuglog.log("job", "Fab-Plugin nicht ersetzt", app=app, text=str(e))
+                    msg = ("Das Plugin ließ sich nicht ersetzen. Bitte schließe den Unreal Editor und klicke auf "
+                           "„Erneut versuchen“.")
+                job["status"], job["message"] = "failed", msg
+                return
+        self._stopped(job)
 
     def _run_move(self, job):
         """Installation verschieben (egl_bridge.move): gleiches Laufwerk sofort, sonst kopieren mit
@@ -815,7 +868,7 @@ def _is_partial_install(job):
             return False
     except (OSError, ValueError):
         pass
-    return True
+    return path not in egl_v2.folders()
 
 
 # --- Meldungen an den Epic Launcher, die warten muessen, bis er geschlossen ist ---------------
@@ -919,7 +972,7 @@ def _workers():
 
 
 def _lane(job):
-    return "fab" if job["action"] == "fab" else "main"
+    return "fab" if job["action"] in ("fab", "engineplugin") else "main"
 
 
 def _kill_tree(proc):

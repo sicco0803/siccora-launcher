@@ -1,0 +1,7 @@
+/* Your own styles. Launcher colours are available as CSS variables:
+   --sc-bg, --sc-surface, --sc-raised, --sc-line, --sc-ink, --sc-muted, --sc-faint,
+   --sc-brand, --sc-amber, --sc-ok, --sc-warn, --sc-bad, --sc-font-display, --sc-font-body
+   Ready-made classes: .sc-card, .sc-btn, .sc-btn.ghost, .sc-muted */
+.sc-card { max-width: 520px; }
+.sc-card h2 { margin-top: 0; }
+#count { color: var(--sc-brand); }

@@ -94,5 +94,9 @@ if __name__ == "__main__":
     elif mode == "--bridge":
         _background(_bridge)
     else:
+        if os.name != "nt":  # Linux: fehlt GTK/WebKit, kurz sagen was und wie installieren - statt still nicht zu starten
+            from backend import linux_check
+            if not linux_check.ensure():
+                sys.exit(1)
         import main
         main.main(selftest=sys.argv[2] if mode == "--selftest" and len(sys.argv) > 2 else None)

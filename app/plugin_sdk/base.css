@@ -1,0 +1,37 @@
+/* Siccora Launcher - Grundlook fuer Plugins. Vom Launcher vor das Plugin gesetzt;
+   eigene Styles des Plugins ueberschreiben ihn. Farben kommen beim Start vom Launcher
+   (--sc-bg, --sc-surface, --sc-raised, --sc-line, --sc-ink, --sc-muted, --sc-brand, ...). */
+@font-face { font-family: Inter; font-weight: 400; font-display: swap; src: url(/__siccora/fonts/inter-400-normal-latin.woff2) format('woff2'); }
+@font-face { font-family: Oswald; font-weight: 500; font-display: swap; src: url(/__siccora/fonts/oswald-500-normal-latin.woff2) format('woff2'); }
+@font-face { font-family: "Inter Var"; font-weight: 100 900; font-display: swap; src: url(/__siccora/fonts/inter-var-latin.woff2) format('woff2'); }
+:root {
+  --sc-bg: #15110E; --sc-surface: #1E1A17; --sc-raised: #2A2420; --sc-line: #3A322C; --sc-line-soft: #2C2622;
+  --sc-ink: #F4F0EA; --sc-muted: #A79C93; --sc-faint: #8A7F75; --sc-brand: #E8A030; --sc-amber: #F2B858;
+  --sc-on-brand: #14110F; --sc-ok: #7FBF6A; --sc-warn: #F2B858; --sc-bad: #F07A5A;
+  --sc-font-display: Oswald, "Arial Narrow", sans-serif; --sc-font-body: Inter, system-ui, "Segoe UI", sans-serif;
+  color-scheme: var(--sc-scheme, dark);
+}
+* { box-sizing: border-box; }
+/* durchsichtig, damit der Hintergrund des Launcher-Designs durchscheint */
+html, body { margin: 0; background: transparent; color: var(--sc-ink); font: 14px/1.5 var(--sc-font-body); }
+body { padding: 4px 2px; }
+h1, h2, h3 { font-family: var(--sc-font-display); font-weight: 500; letter-spacing: .02em; }
+a { color: var(--sc-brand); }
+button, input, select, textarea { font: inherit; color: inherit; }
+input, select, textarea { background: var(--sc-input-bg, var(--sc-surface)); border: var(--sc-input-border, 1px solid var(--sc-line)); border-radius: var(--sc-input-radius, 0); padding: 6px 10px; }
+select option { background: var(--sc-surface); color: var(--sc-ink); }
+.sc-btn { cursor: pointer; border: var(--sc-btn-border, 1px solid var(--sc-brand)); background: var(--sc-btn-bg, var(--sc-brand)); color: var(--sc-btn-color, var(--sc-on-brand));
+  border-radius: var(--sc-btn-radius, 0); clip-path: var(--sc-btn-clip, none); box-shadow: var(--sc-btn-shadow, none); background-origin: border-box;
+  padding: 7px 16px; font: var(--sc-btn-weight, 500) 13px var(--sc-font-display); letter-spacing: var(--sc-btn-spacing, .06em); text-transform: var(--sc-btn-case, uppercase);
+  transition: filter .15s, border-color .15s; }
+.sc-btn:hover { filter: brightness(1.12); }
+.sc-btn.ghost { background: var(--sc-ghost-bg, transparent); color: var(--sc-ink); border: var(--sc-ghost-border, 1px solid var(--sc-line)); clip-path: var(--sc-ghost-clip, none); box-shadow: none; }
+.sc-btn.danger { background: var(--sc-danger-bg, transparent); color: var(--sc-danger-color, var(--sc-bad)); border: var(--sc-danger-border, 1px solid var(--sc-bad)); clip-path: var(--sc-danger-clip, none); box-shadow: none; }
+.sc-btn.ghost:hover { border-color: var(--sc-brand); filter: none; }
+.sc-btn.danger:hover { border-color: var(--sc-bad); filter: none; }
+.sc-btn:disabled { opacity: .4; cursor: not-allowed; }
+.sc-card { background: var(--sc-card-bg, var(--sc-surface)); border: var(--sc-card-border, 1px solid var(--sc-line-soft)); border-radius: var(--sc-card-radius, 0);
+  clip-path: var(--sc-card-clip, none); box-shadow: var(--sc-card-shadow, none); padding: 16px; }
+.sc-muted { color: var(--sc-muted); }
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-thumb { background: var(--sc-raised); border-radius: var(--sc-btn-radius, 0); }

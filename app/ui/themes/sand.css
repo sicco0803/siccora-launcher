@@ -1,0 +1,37 @@
+/* @design
+   name:    Sand
+   name-de: Sand
+   name-es: Arena
+   name-fr: Sable
+   name-it: Sabbia
+   name-nl: Zand
+   name-pl: Piaskowy
+   name-pt: Areia
+   base:    modern
+   light:   yes
+   order:   40
+   extras:
+*/
+/* Sand: warm off-white.
+   Every rule here starts with :root[data-theme="..."] so it only applies to this design.
+   Guide: DESIGNS.md */
+
+:root[data-theme="sand"] {
+  --bg: #F3EEE6;
+  --surface: #FFFCF7;
+  --raised: #EEE6DA;
+  --line: #DCD1C1;
+  --line-soft: #E8DFD1;
+  --ink: #231B13;
+  --muted: #6B5F50;
+  --faint: #998B79;
+  --brand: #B86F0E;
+  --amber: #A0600A;
+  --on-brand: #FFFFFF;
+  --ok: #2D7A43;
+  --danger: #B63D27;
+  --side: #EFE8DC;
+  --art-a: #E9D6B8;
+  --art-b: #D8CBE6;
+  --art-base: #F1EADF;
+}

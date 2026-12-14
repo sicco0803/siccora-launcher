@@ -17,10 +17,11 @@ import time
 
 try:  # im Paket (entry.py) als backend-Modul, in der Entwicklung als Skript
     from . import lgd_run  # noqa: F401 - Einzelabruf statt Gesamt-Metadaten, Engines erlaubt
-    from . import egl_sync
+    from . import egl_sync, egl_v2
 except ImportError:
     import lgd_run  # noqa: F401
     import egl_sync
+    import egl_v2
 from legendary.core import LegendaryCore
 
 
@@ -44,6 +45,9 @@ def keep_installed_components(core, app):
             present[tag] += exists
     tags = [""] + sorted(t for t in total if present[t] * 2 > total[t])
     igame.install_tags = tags
+    if not igame.install_size:  # der neue Epic Launcher nennt keine Groesse
+        igame.install_size = sum(fm.file_size for fm in manifest.file_manifest_list.elements
+                                 if not fm.install_tags or set(tags) & set(fm.install_tags))
     core.lgd.set_installed_game(app, igame)
     core.lgd.config.set(app, "install_tags", ",".join(tags))
     core.lgd.save_config()
@@ -144,8 +148,10 @@ def verify_after(core, app, old_version=None):
 
 
 def _long(path):
-    """Windows-Pfad ohne 260-Zeichen-Grenze (DevKits haben sehr tiefe Ordner)."""
+    """Windows-Pfad ohne 260-Zeichen-Grenze (DevKits haben sehr tiefe Ordner). Linux kennt die Grenze nicht."""
     path = os.path.abspath(path)
+    if os.name != "nt":
+        return path
     return path if path.startswith("\\\\?\\") else "\\\\?\\" + path
 
 
@@ -178,7 +184,7 @@ def move(core, app, src, dst):
             return 1
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         moved = False
-        if not os.path.exists(dst) and os.path.splitdrive(src)[0].lower() == os.path.splitdrive(dst)[0].lower():
+        if not os.path.exists(dst) and same_drive:  # Linux: anderes Dateisystem -> Umbenennen scheitert (EXDEV) -> kopieren
             try:
                 os.rename(_long(src), _long(dst))  # gleiches Laufwerk: sofort, auch in einen Unterordner
                 moved = True
@@ -315,6 +321,10 @@ def main():
             core.lgd.remove_installed_game(app)
         core.get_assets(update_assets=True)
         core.egl.read_manifests()
+        item = egl_v2.find(app)  # neuer Epic Launcher: gleiche Kennung und Dateiliste, nur anders notiert
+        if item and app not in core.egl.manifests:
+            game = core.get_game(app)
+            core.egl.manifests[app] = {**item, "DisplayName": game.app_title if game else app}
         core.egl_import(app)
         if not core.is_installed(app):
             print(f"ERROR: Uebernahme von {app} fehlgeschlagen")
@@ -322,7 +332,7 @@ def main():
         keep_installed_components(core, app)
     elif action == "export":
         if not core.egl.programdata_path or not os.path.isdir(core.egl.programdata_path):
-            print("Kein Epic Launcher installiert - nichts zurueckzumelden")
+            print("Kein (alter) Epic Launcher installiert - nichts zurueckzumelden")
             return 0
         if not core.is_installed(app):
             print(f"{app} ist nicht ueber Legendary installiert - nichts zurueckzumelden")
