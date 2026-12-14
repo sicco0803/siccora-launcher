@@ -91,10 +91,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._send(404)
         base = os.path.realpath(plugins.base_dir(entry, pid))
         full = os.path.realpath(os.path.join(base, *rel.split("/")))
-        ext = os.path.splitext(full)[1].lower()
-        if os.path.commonpath([full, base]) != base or ext not in plugins.ALLOWED_EXT or not os.path.isfile(full):
+        # Erst pruefen, ob der aufgeloeste Pfad (auch ueber Verknuepfungen) im Plugin-Ordner liegt, dann erst zugreifen
+        if not full.startswith(os.path.join(base, "")):
             return self._send(404)
-        if rel == "plugin.json":
+        ext = os.path.splitext(full)[1].lower()
+        if rel.lower() == "plugin.json" or ext not in plugins.ALLOWED_EXT or not os.path.isfile(full):
             return self._send(404)
         with open(full, "rb") as f:
             body = f.read()
@@ -104,9 +105,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _sdk(self, name):
         if name.startswith("fonts/"):
-            fn = name[len("fonts/"):]
-            full = os.path.join(FONTS, fn)
-            if "/" in fn or "\\" in fn or not fn.endswith(".woff2") or not os.path.isfile(full):
+            # Nur Namen, die es im Schriften-Ordner gibt - aus der Anfrage wird nie ein Pfad gebaut
+            full = {f: os.path.join(FONTS, f) for f in os.listdir(FONTS) if f.endswith(".woff2")}.get(name[len("fonts/"):])
+            if not full:
                 return self._send(404)
         elif name in ("guard.js", "sdk.js", "base.css"):
             full = os.path.join(SDK_DIR, name)
