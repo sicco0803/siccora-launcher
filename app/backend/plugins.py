@@ -826,7 +826,7 @@ def storage(pid, op, key=None, value=None):
 
 
 # --- Tokens (Recht "secrets"): Windows mit DPAPI verschluesselt, Linux im Schluesselbund --
-def _dpapi(data, protect):
+def _dpapi(data, protect, entropy=b"SiccoraLauncher-plugin-secrets"):
     # Windows-Teile erst hier laden: das Modul muss auch unter Linux importierbar sein
     import ctypes.wintypes
 
@@ -836,7 +836,6 @@ def _dpapi(data, protect):
     crypt = ctypes.windll.crypt32
     src = _Blob(len(data), ctypes.cast(ctypes.create_string_buffer(data, len(data)), ctypes.POINTER(ctypes.c_char)))
     dst = _Blob()
-    entropy = b"SiccoraLauncher-plugin-secrets"
     ent = _Blob(len(entropy), ctypes.cast(ctypes.create_string_buffer(entropy, len(entropy)), ctypes.POINTER(ctypes.c_char)))
     fn = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
     ok = fn(ctypes.byref(src), None, ctypes.byref(ent), None, None, 0x1, ctypes.byref(dst))  # UI_FORBIDDEN

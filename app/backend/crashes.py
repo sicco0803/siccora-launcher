@@ -315,8 +315,11 @@ AI_PROVIDERS = {  # nur diese Adressen werden geoeffnet; der Text haengt als ?q=
     "grok": "https://grok.com/?q=",
 }
 AI_MAX_URL = 7000  # laengere Adressen lehnen manche Dienste ab
-RE_USERDIR = re.compile(r"[A-Za-z]:[\\/]+(?:Users|Benutzer)[\\/]+[^\\/\s'\"\]\)]+", re.I)
-RE_UNC = re.compile(r"\\\\[^\s'\"\]\)]+")
+# Ordnername mit Leerzeichen ("Max Muster"): alles bis zum naechsten Trenner; steht der Ordner am Ende, nur das erste Wort
+_NAME = r"(?:[^\\/:*?\"<>|\r\n]{1,64}(?=[\\/])|[^\\/\s'\"\]\)]+)"
+RE_USERDIR = re.compile(r"[A-Za-z]:[\\/]+(?:Users|Benutzer|home)[\\/]+" + _NAME, re.I)
+RE_HOMEDIR = re.compile(r"(?<![\w.%/])/(home|Users|media|run/media)/[^/\s'\"\]\)]+")  # Linux/macOS
+RE_UNC = re.compile(r"(?<![\w%])\\\\[^\s'\"\]\)]+")
 RE_PATH = re.compile(r"(?<![\w%])[A-Za-z]:[\\/][^\s'\"\]\)<>|,;]*")
 RE_GUID = re.compile(r"\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?")
 RE_HEXID = re.compile(r"\b[0-9a-fA-F]{24,}\b")
@@ -333,6 +336,7 @@ def _short_path(m):
 def scrub(text, names=()):
     """Benutzerordner, Laufwerkspfade, Netzwerkpfade, IDs, E-Mails, URL-Parameter und Namen entfernen."""
     text = RE_USERDIR.sub("%USERPROFILE%", text)
+    text = RE_HOMEDIR.sub(r"/\1/<user>", text)
     text = RE_UNC.sub("<network path>", text)
     text = RE_PATH.sub(_short_path, text)
     text = RE_URLQ.sub(r"\1", text)

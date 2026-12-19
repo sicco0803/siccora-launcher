@@ -9,6 +9,7 @@ dasselbe dauerhafte Profil: einmal bei Fab/Epic angemeldet, bleibt man es.
 
 Alle WinForms-Zugriffe muessen im UI-Thread laufen -> _ui().
 """
+import json
 import os
 import re
 import threading
@@ -221,7 +222,7 @@ def _notify(text):
     def send():
         try:
             import webview
-            webview.windows[0].evaluate_js(f"onLinuxEngineDownload({text!r})")
+            webview.windows[0].evaluate_js(f"onLinuxEngineDownload({json.dumps(text)})")
         except Exception:  # noqa: BLE001 - Hinweis ist nicht kritisch
             pass
     threading.Thread(target=send, daemon=True).start()
@@ -442,7 +443,7 @@ def _engine_download(_ctx, download, suggested=None, size=0):
         def send():
             try:
                 import webview
-                webview.windows[0].evaluate_js(f"onLinuxEngineDownload({text!r})")
+                webview.windows[0].evaluate_js(f"onLinuxEngineDownload({json.dumps(text)})")
             except Exception:  # noqa: BLE001 - Hinweis ist nicht kritisch
                 pass
         threading.Thread(target=send, daemon=True).start()

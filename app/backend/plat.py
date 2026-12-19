@@ -33,7 +33,11 @@ def detached_kwargs():
 def start_detached(args, **kwargs):
     """Programm starten, das unabhaengig vom Launcher weiterlaeuft (Editor, Spiel).
     Linux: ein Hintergrund-Thread wartet auf das Ende und raeumt den Prozess ab - sonst bleibt
-    nach dem Beenden ein Zombie ("<defunct>") stehen, der als "laeuft noch" zaehlt."""
+    nach dem Beenden ein Zombie ("<defunct>") stehen, der als "laeuft noch" zaehlt.
+    Ohne eigene Angabe keine geerbte Ausgabe: unter Linux zeigt die des Launchers ins Fehlerprotokoll
+    (errlog), und Spiele/Editoren sollen dort nichts hineinschreiben (Startzeilen enthalten Anmeldecodes)."""
+    kwargs.setdefault("stdout", subprocess.DEVNULL)
+    kwargs.setdefault("stderr", subprocess.DEVNULL)
     proc = subprocess.Popen(args, close_fds=True, **detached_kwargs(), **kwargs)
     if not WINDOWS:
         import threading
@@ -230,6 +234,37 @@ def total_ram_mib():
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
         return 0
     return st.ullTotalPhys // 1048576
+
+
+def rotational(path):
+    """Liegt path auf einer drehenden Festplatte? Laesst es sich nicht feststellen (z. B. manche USB-Laufwerke): ja."""
+    if not WINDOWS:
+        try:
+            dev = os.stat(path).st_dev
+            base = os.path.realpath(f"/sys/dev/block/{os.major(dev)}:{os.minor(dev)}")
+            for folder in (base, os.path.dirname(base)):  # bei einer Partition steht es beim Laufwerk darueber
+                if os.path.exists(flag := os.path.join(folder, "queue", "rotational")):
+                    with open(flag) as f:
+                        return f.read().strip() != "0"
+        except OSError:
+            pass
+        return True
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    k32.DeviceIoControl.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+                                    ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID)
+    k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    # Zugriff 0: nur Eigenschaften abfragen, braucht keine Administratorrechte
+    drive = k32.CreateFileW("\\\\.\\" + os.path.splitdrive(os.path.abspath(path))[0], 0, 3, None, 3, 0, None)
+    if drive == wintypes.HANDLE(-1).value:
+        return True
+    query, answer, size = (ctypes.c_uint32 * 3)(7, 0, 0), (ctypes.c_uint32 * 3)(), wintypes.DWORD()  # 7 = Suchzeit
+    ok = k32.DeviceIoControl(drive, 0x2D1400, query, ctypes.sizeof(query), answer, ctypes.sizeof(answer), ctypes.byref(size), None)
+    k32.CloseHandle(drive)
+    return not ok or bool(answer[2] & 0xFF)
 
 
 def python_exe():

@@ -11,6 +11,8 @@ APP = os.path.join(HERE, "..", "app")
 a = Analysis(
     [os.path.join(APP, "entry.py")],
     pathex=[APP],
+    # Siccora Core nur in Testversionen (SICCORA_WITH_CORE=1, siehe build.ps1). Ohne ihn macht Legendary alles
+    binaries=[(os.path.join(HERE, "..", "core-rs", "target", "release", "siccora-core.exe"), ".")] if os.environ.get("SICCORA_WITH_CORE") == "1" else [],
     datas=[(os.path.join(APP, "ui"), "ui"), (os.path.join(APP, "plugin_sdk"), "plugin_sdk")],
     # Legendary und unsere Hintergrund-Module werden teils erst zur Laufzeit geladen
     hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main"],

@@ -29,8 +29,8 @@ import shutil
 import sys
 import threading
 import time
-import traceback
 
+from . import errlog
 from . import plat, plugins
 from .i18n import tr
 
@@ -151,7 +151,7 @@ def _teardown(mod):
         if hasattr(mod, "teardown"):
             mod.teardown()
     except Exception:  # noqa: BLE001 - ein Fehler im Plugin darf das Ausschalten nicht verhindern
-        traceback.print_exc()
+        errlog.error("ERROR in plugin_native._teardown")
 
 
 def unload(pid=None):
@@ -168,7 +168,7 @@ def shutdown():
             if hasattr(mod, "shutdown"):
                 mod.shutdown()
         except Exception:  # noqa: BLE001 - das Beenden darf nie haengen bleiben
-            traceback.print_exc()
+            errlog.error("ERROR in plugin_native.shutdown")
 
 
 def unload_inactive():

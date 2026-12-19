@@ -60,7 +60,7 @@ def _get_linux():
         return "off"
     if "Hidden=true" in text or "X-GNOME-Autostart-enabled=false" in text:
         return "off"  # im System abgeschaltet
-    return "normal"
+    return "tray" if TRAY_ARG in text else "normal"
 
 
 def _set_linux(mode):
@@ -71,12 +71,11 @@ def _set_linux(mode):
         except FileNotFoundError:
             pass
         return _get_linux()
-    # Ohne Infobereich-Symbol gibt es unter Linux (noch) kein "still starten" - dann normal starten,
-    # sonst liefe der Launcher unsichtbar und ohne Weg zurueck
+    # "still starten": fehlt beim Anmelden der Infobereich, zeigt main das Fenster trotzdem (nie unsichtbar)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write("[Desktop Entry]\nType=Application\nName=Siccora Launcher\n"
-                f"Exec={_linux_command()}\nX-GNOME-Autostart-enabled=true\nTerminal=false\n")
+                f"Exec={_linux_command()}{' ' + TRAY_ARG if mode == 'tray' else ''}\nX-GNOME-Autostart-enabled=true\nTerminal=false\n")
     return _get_linux()
 
 

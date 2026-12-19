@@ -22,7 +22,8 @@ from importlib.metadata import PackageNotFoundError, version
 wrong = []
 for line in open(sys.argv[1], encoding="utf-8"):
     name, _, want = line.strip().partition("==")
-    if want and not name.startswith("#"):
+    want = want.split(" ")[0]  # dahinter folgen die Pruefsummen
+    if want and not name.startswith(("#", "--")):
         try:
             got = version(name)
         except PackageNotFoundError:
@@ -33,12 +34,20 @@ if wrong:
     sys.exit("Bauumgebung weicht von packaging/requirements-linux.txt ab:\n" + "\n".join(wrong))
 EOF
 
+# Siccora Core (Rust) nur in Testversionen: SICCORA_WITH_CORE=1. Veroeffentlichte Versionen kommen ohne ihn,
+# bis er Legendary ganz ersetzt (core-rs/PLAN.md). --locked: genau die Bausteine aus Cargo.lock, mit Pruefsummen
+if [ "${SICCORA_WITH_CORE:-}" = "1" ]; then
+    RUSTFLAGS="--remap-path-prefix=$HOME=~ --remap-path-prefix=$PWD=." cargo build --release --locked --manifest-path core-rs/Cargo.toml
+else
+    echo "Ohne Siccora Core (Legendary prueft und laedt)"
+fi
+
 echo "Baue Siccora Launcher ${VERSION} fuer Linux ..."
 "$PY" -m PyInstaller packaging/siccora-linux.spec --noconfirm --clean --distpath dist --workpath build
 
 # Kein Teil darf eine neuere glibc verlangen als die des aeltesten unterstuetzten Systems (Ubuntu 22.04 / Mint 21)
 MAX_GLIBC="2.35"
-NEED="$(find dist/SiccoraLauncher -type f \( -name '*.so*' -o -name SiccoraLauncher \) -exec objdump -T {} + 2>/dev/null |
+NEED="$(find dist/SiccoraLauncher -type f \( -name '*.so*' -o -name SiccoraLauncher -o -name siccora-core \) -exec objdump -T {} + 2>/dev/null |
     grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)"
 if [ -z "$NEED" ] || [ "$(printf '%s\n%s\n' "$NEED" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
     echo "Abbruch: Das Paket verlangt glibc '${NEED}', erlaubt ist hoechstens ${MAX_GLIBC}. Auf Ubuntu 22.04 bauen." >&2

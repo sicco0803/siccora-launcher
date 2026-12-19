@@ -1,5 +1,5 @@
 """Siccora Launcher - schlanker Ersatz fuer den Epic Games Launcher."""
-import faulthandler
+import collections
 import glob
 import json
 import os
@@ -9,30 +9,29 @@ import subprocess
 import sys
 import threading
 import time
-import traceback
 import urllib.parse
 import webbrowser
 
 import requests
 import webview
 
-from backend import bridge_guard, design_catalog, linux_engines, plat, proton, proton_ge, themes
-from backend import autostart, cleanup, components, crashes, debuglog, freefab, launch, projects, selfupdate, settings
+from backend import bridge_guard, design_catalog, linux_engines, plat, portal_dialog, proton, proton_ge, themes
+from backend import autostart, cleanup, components, crashes, debuglog, errlog, freefab, launch, projects, selfupdate, settings
 from backend.tray import Tray
 from backend.downloads import Downloads, _total_ram_mib, egl_pending_flush, egl_startup_check, hide_servers
 from backend.epic import DATA_DIR, LOGIN_URL, EpicService
 from backend.storepanel import GtkStorePanel, StorePanel, guard_main
-from backend import plugin_blocklist, plugin_catalog, plugin_files, plugin_native, plugin_server, plugins, storepanel
+from backend import partner, plugin_blocklist, plugin_catalog, plugin_files, plugin_native, plugin_server, plugins, storepanel
 from backend.fab_install import KINDS, compatibility, read_project
 from backend.fab_install import plan as fab_plan
 from backend.i18n import set_lang, tr
 from backend.preview import _installed_manifest, update_preview, progress as preview_progress
-from backend import vault
+from backend import rust_core, vault
 from backend.vault import asset_updates, epic_cached, epic_vault_dirs
 
 # im fertigen Paket liegen ui/ usw. im Entpack-Ordner von PyInstaller
 HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 
 # Sprache fest in der Adresse: Fab ignoriert die Browsersprache und entscheidet sonst
 # selbst (bei Mike kam so eine fremde Sprache heraus); Fab: ?lang=de, Epic: /de/ bzw. /en-US/
@@ -54,7 +53,7 @@ def _safe(fn):
         try:
             return fn(*args, **kwargs)
         except Exception as e:
-            traceback.print_exc()
+            errlog.error(f"ERROR in action \"{fn.__name__}\"")
             debuglog.exception("api", f"{fn.__name__} fehlgeschlagen")
             return {"error": hide_servers(f"{type(e).__name__}: {e}")}
     wrapper.__name__ = fn.__name__
@@ -75,18 +74,24 @@ def _file_dialog(kind, start=None, **kw):
 
 
 def _gtk_file_dialog(kind, start, file_types, multiple=False):
-    """Linux: Auswahl ueber GTK direkt (bei Bedarf ueber das Desktop-Portal des Systems).
+    """Linux: zuerst der Dialog des Systems ueber das Desktop-Portal (eigenes Programm - ein Fehler dort,
+    z. B. ein kaputtes Symbol im Icon-Theme, beendet nicht den Launcher). Ohne Portal: GTK direkt.
     pywebviews Dialog startete in "Zuletzt verwendet" ("Oeffnen" gesperrt) und blieb im AppImage bei
     einem Fehler still haengen - hier startet er in einem echten Ordner, und ein Fehler kommt als Meldung zurueck."""
     from gi.repository import GLib, Gtk
     start = start if start and os.path.isdir(start) else os.path.expanduser("~")
+    title = tr("Ordner wählen") if kind == webview.FOLDER_DIALOG else tr("Datei wählen")
+    try:
+        return portal_dialog.choose(title, kind == webview.FOLDER_DIALOG, start, file_types, multiple, webview.windows[0].native)
+    except portal_dialog.Unavailable as e:
+        debuglog.log("dialog", "Kein Desktop-Portal, GTK-Dialog", reason=str(e))
     box, done = {}, threading.Event()
 
     def run():
         try:
             folder = kind == webview.FOLDER_DIALOG
             parent = webview.windows[0].native
-            dlg = Gtk.FileChooserNative.new(tr("Ordner wählen") if folder else tr("Datei wählen"), parent,
+            dlg = Gtk.FileChooserNative.new(title, parent,
                                             Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN,
                                             None, None)
             dlg.set_modal(True)
@@ -104,7 +109,7 @@ def _gtk_file_dialog(kind, start, file_types, multiple=False):
                 box["value"] = tuple(dlg.get_filenames()) if multiple else (dlg.get_filename(),)
             dlg.destroy()
         except Exception as e:  # noqa: BLE001 - nie still haengen bleiben
-            traceback.print_exc()
+            errlog.error("ERROR in the folder/file dialog (GTK)")
             box["error"] = f"{type(e).__name__}: {e}"
         finally:
             done.set()
@@ -194,12 +199,13 @@ class Api:
     def __init__(self):
         set_lang(settings.get("language") or "en")
         self._epic = EpicService()
-        self._downloads = Downloads(on_change=self._after_job)
+        self._downloads = Downloads(on_change=self._after_job, owner=self._epic.account_id)
         self._components = {}  # appName -> (Zeitpunkt, letzte Komponenten-Analyse)
         self._store = None  # StorePanel, sobald das Fenster existiert (main)
         self._account = None  # eigenes StorePanel fuer die Kontoseite
         self._window = None  # Hauptfenster (main)
         self._login_window = None
+        self._web_stale = False  # eingebauter Browser ist (noch) nicht mit dem aktiven Konto angemeldet
         self._close_confirmed = False
         self._tray = None  # Symbol im Infobereich (main)
         self._move_sizes = {}  # appName -> gemessene Ordnergroesse (Verschieben-Fenster)
@@ -255,6 +261,9 @@ class Api:
                 "ramGb": round(_total_ram_mib() / 1024),
                 "epicVaultDirs": epic_vault_dirs(), "autostart": autostart.get(),
                 "platform": "windows" if os.name == "nt" else "linux",
+                "logDir": errlog.LOG_DIR,
+                "core": bool(rust_core.executable()),  # nur in Testversionen
+                "tray": os.name == "nt" or self._tray is not None,  # Linux: nur mit Infobereich auf dem Desktop
                 "gameRunners": [] if os.name == "nt" else proton.find(),
                 "themes": _themes_shown(),
                 "antiCheat": [] if os.name == "nt" else [{"PROTON_EAC_RUNTIME": "EasyAntiCheat", "PROTON_BATTLEYE_RUNTIME": "BattlEye"}[k]
@@ -384,8 +393,46 @@ class Api:
         webbrowser.open(LOGIN_URL)
         return {"ok": True}
 
+    def _leave_account(self):
+        """Vor einem Kontowechsel: None oder Fehlermeldung. Laufende Auftraege brauchen das jetzige Konto."""
+        if self._downloads.active():
+            return tr("Es laufen noch Downloads oder Installationen. Warte, bis sie fertig sind, oder halte sie an.")
+        return None
+
+    def _forget_web_login(self):
+        """Eingebauten Browser abmelden - sonst kaufte man im Store noch mit dem vorigen Konto ein."""
+        for panel in (self._store, self._account):
+            if panel:
+                _quiet(panel.hide)
+        if self._window is not None:
+            self._window.clear_cookies()
+        self._web_stale = True
+
     @_safe
-    def start_login(self):
+    def accounts(self):
+        return self._epic.accounts()
+
+    @_safe
+    def switch_account(self, account_id):
+        problem = self._leave_account()
+        if problem:
+            return {"error": problem}
+        problem = self._epic.switch_account(str(account_id))
+        debuglog.log("account", "Konto gewechselt", problem=problem)
+        if problem == "OFFLINE":
+            return {"error": tr("Epic ist gerade nicht erreichbar. Du bleibst beim bisherigen Konto.")}
+        if problem:
+            return {"expired": True}
+        self._forget_web_login()
+        return {"ok": True}
+
+    @_safe
+    def forget_account(self, account_id):
+        self._epic.forget_account(str(account_id))
+        return self._epic.accounts()
+
+    @_safe
+    def start_login(self, another=False):
         """Epics Anmeldefenster im Launcher - wie bei Heroic, ohne Code kopieren.
 
         Nach dem Login leitet Epic auf /id/api/redirect weiter; die Seite enthaelt
@@ -394,6 +441,11 @@ class Api:
         """
         if self._login_window is not None:
             return {"ok": True}
+        if another:  # weiteres Konto: ohne Abmelden im Browser meldete Epic gleich wieder dasselbe an
+            problem = self._leave_account()
+            if problem:
+                return {"error": problem}
+            self._forget_web_login()
         win = webview.create_window(tr("Mit Epic anmelden"), self._epic.core.egs.get_auth_url(),
                                     width=520, height=780, background_color="#15110E")
         self._login_window = win
@@ -412,7 +464,13 @@ class Api:
             text = _page_text(win)  # prueft die Herkunft genau der gelesenen Daten
             if not text:
                 return  # nicht Epics Abschlussseite - Fenster bleibt offen
-            result = self._epic.login_with_text(text)
+            problem = self._leave_account() if self._epic.account_id() else None
+            try:
+                result = {"ok": False, "error": problem} if problem else self._epic.login_with_text(text)
+            except Exception as e:  # noqa: BLE001 - z. B. Linux ohne Schluesselbund
+                debuglog.log("account", "Anmeldung fehlgeschlagen", error=type(e).__name__)
+                result = {"ok": False, "error": str(e)}
+            self._web_stale = not result["ok"] and self._web_stale  # angemeldet ist jetzt auch der Browser
             self._login_window = None
             win.destroy()
             self._window.evaluate_js(f"onEpicLogin({json.dumps(result)})")
@@ -695,21 +753,11 @@ class Api:
         Ueber einen einmaligen, kurzlebigen Austauschcode meldet Epic die Webseite selbst an,
         das Passwort muss nicht noch einmal eingegeben werden. Klappt das nicht: Seite ohne Anmeldung."""
         page = "https://www.unrealengine.com/linux"
-        try:
-            with self._epic._lock:
-                self._epic.core.login()
-                code = self._epic.core.egs.get_game_token().get("code")
-        except Exception as e:  # noqa: BLE001 - dann eben ohne automatische Anmeldung
-            debuglog.log("linux", "Austauschcode fehlgeschlagen", error=type(e).__name__)
-            code = None
-        if not code:
-            return {"url": page}
         # Epic-Konto per Code anmelden, dann ueber Unreals eigene Anmeldung (laeuft danach ohne
         # Rueckfrage durch) zurueck auf die Linux-Seite. Der Code steht nur in dieser Adresse fuer das
         # eigene Browser-Element - nie im Protokoll.
         then = "https://www.unrealengine.com/login?" + urllib.parse.urlencode({"state": page})
-        return {"url": "https://www.epicgames.com/id/exchange?" + urllib.parse.urlencode(
-            {"exchangeCode": code, "redirectUrl": then})}
+        return {"url": self._epic.web_login_url(then) or page}
 
     @_safe
     def linux_engine_uninstall(self, path):
@@ -874,6 +922,9 @@ class Api:
     @_safe
     def store_show(self, url, rect, which="store"):
         panel = self._panel(which)
+        if panel and url and self._web_stale:  # nach einem Kontowechsel: Browser mit dem neuen Konto anmelden
+            url = self._epic.web_login_url(url) or url
+            self._web_stale = False
         return panel.show(url, rect) if panel else {"error": "no window"}
 
     @_safe
@@ -906,8 +957,11 @@ class Api:
 
     @_safe
     def debug_event(self, kind, text):
-        """Fehler aus der Oberflaeche (nur mit debug.flag protokolliert)."""
+        """Fehler aus der Oberflaeche: ins Fehlerprotokoll (hoechstens 30 je Start) und mit debug.flag ins Debug-Protokoll."""
         debuglog.log("ui", str(kind)[:40], text=str(text)[:2000])
+        self._ui_errors = getattr(self, "_ui_errors", 0) + 1
+        if self._ui_errors <= 30:
+            errlog.error(f"ERROR in the interface ({str(kind)[:40]})", str(text)[:2000])
         return {"ok": True}
 
     def self_update_progress(self):
@@ -933,6 +987,37 @@ class Api:
         return {"ok": True}
 
     @_safe
+    def open_partner(self, app_name):
+        """Spiel im Launcher des Herstellers oeffnen (Ubisoft Connect, EA app) - dort wird es installiert oder gestartet."""
+        item = self._epic.find(app_name)
+        info = item and self._epic.partner_of(item)
+        if not info:
+            return {"error": tr("Eintrag nicht in der Bibliothek gefunden.")}
+        store = info["store"]
+        problem = partner.open_game(app_name, info)
+        debuglog.log("partner", "An anderen Launcher uebergeben", app=app_name, store=store, problem=problem)
+        if problem == "MISSING":
+            return {"missing": True, "store": store, "url": partner.STORES[info["id"]]["url"]}
+        if problem == "UNKNOWN":
+            return {"error": tr("Dieses Spiel läuft über {store}. Bitte öffne es dort.", store=store)}
+        if problem:
+            return {"error": tr("{store} konnte nicht geöffnet werden. Bitte versuche es gleich noch einmal.", store=store)}
+        if partner.install_dir(info):
+            launch.record(app_name, item["title"], "game")
+        return {"ok": True, "store": store}
+
+    @_safe
+    def open_epic_launcher(self):
+        """Den Epic Launcher oeffnen (bzw. nach vorne holen) - fuer Updates, die nur dort sicher sind."""
+        if not plat.WINDOWS:
+            return {"error": tr("Der Epic Launcher ist auf diesem PC nicht installiert.")}
+        try:
+            os.startfile("com.epicgames.launcher://")
+        except OSError:
+            return {"error": tr("Der Epic Launcher ist auf diesem PC nicht installiert.")}
+        return {"ok": True}
+
+    @_safe
     def open_url(self, url):
         if url and url.startswith("https://"):
             webbrowser.open(url)
@@ -953,6 +1038,9 @@ class Api:
         item = self._epic.find(app_name)
         if not item:
             return {"error": tr("Eintrag nicht in der Bibliothek gefunden.")}
+        other = self._epic.partner_of(item)
+        if other:
+            return {"partner": other["store"]}
         if item["kind"] == "dlc":  # landet im Ordner des Spiels
             parent = self._epic.installed().get(item["parent"])
             if not parent:
@@ -1002,13 +1090,15 @@ class Api:
         return crashes.scan(self._all_projects())
 
     def _private_names(self):
-        """Namen, die nicht an eine KI gehen: Windows-Konto, Rechnername, Epic-Anzeigename."""
-        names = [os.environ.get("USERNAME"), os.environ.get("COMPUTERNAME")]
+        """Namen, die nicht an eine KI gehen: Benutzerkonto, Rechnername, Epic-Anzeigename."""
+        names = [os.environ.get(k) for k in ("USERNAME", "USER", "LOGNAME", "COMPUTERNAME")]
+        names += [socket.gethostname(), os.path.basename(os.path.expanduser("~"))]
         try:
             names.append(self._epic.account().get("name"))
         except Exception:
             pass
-        return [n for n in names if n]
+        # Allerweltsnamen verraten nichts - sie zu ersetzen wuerde nur den Text entstellen ("userdata")
+        return [n for n in names if n and n.lower() not in ("user", "root", "admin", "localhost", "linux")]
 
     @_safe
     def ai_prompt(self, text):
@@ -1034,7 +1124,7 @@ class Api:
             try:
                 return _installed_manifest(self._epic, app, installed[app])
             except Exception:  # ohne Dateiliste wird das Projekt nicht angeboten
-                traceback.print_exc()
+                errlog.error("ERROR in load")
                 return None
         kits = [{"dir": e["path"], "name": e["title"], "displayName": e["title"]} for e in self._engines()]
         return cleanup.scan(projs, installs, load, kits)
@@ -1154,6 +1244,10 @@ class Api:
         installed = self._epic.installed()
         if app_name in installed:
             return {"error": tr("Diese Installation ist schon im Launcher.")}
+        other = self._epic.partner_of(item)
+        if other:
+            return {"error": tr("Dieses Spiel läuft über {store}. Bitte öffne es dort.", store=other["store"])}
+        path = os.path.expanduser(path.strip()) if isinstance(path, str) else ""  # auch von Hand eingetippt (~/..., Leerzeichen)
         folder = os.path.abspath(path or "")
         if not path or path.startswith(("\\\\", "//")) or not os.path.isdir(folder):
             return {"error": tr("Ordner existiert nicht oder ist ein Netzwerkpfad.")}
@@ -1164,6 +1258,9 @@ class Api:
         if users:  # Plugins teilen sich den Ordner der Engine - den lesbaren Namen nennen
             names = [i["title"] for i in map(self._epic.find, users) if i]
             return {"error": tr("Dieser Ordner gehört schon zu {title}.", title=names[0] if names else users[0])}
+        problem = _adopt_mismatch(item, folder)
+        if problem:
+            return {"error": problem}
         return self._downloads.add("adopt", app_name, item["title"], base_path=folder)
 
     def _egl_busy(self, app_name):
@@ -1263,6 +1360,16 @@ class Api:
         return self._downloads.log(job_id)
 
     @_safe
+    def download_activity(self, job_id):
+        if job_id == linux_engines.JOB_ID:
+            return {"samples": []}
+        return self._downloads.activity(job_id)
+
+    @_safe
+    def remove_leftover(self, job_id):
+        return self._downloads.remove_leftover(job_id)
+
+    @_safe
     def download_repair_files(self, job_id):
         return self._downloads.repair_files(job_id)
 
@@ -1295,6 +1402,8 @@ class Api:
         item = next((i for i in self._epic.library()["items"] if i["appName"] == app_name), None)
         if not item or not item["installed"]:
             return {"error": tr("Nicht installiert.")}
+        if item.get("partner"):
+            return self.open_partner(app_name)
         if item["kind"] == "game":
             problem = launch.start_game(app_name, item["title"], item.get("source"))
             if problem == "NO_RUNNER":
@@ -1310,34 +1419,49 @@ class Api:
         return {"ok": True}
 
     # --- Startseite -----------------------------------------------------------
+    def _last_used(self, lib):
+        """Zuletzt gestartet [(appName, Zeitpunkt)], Neuestes zuerst: ueber den Launcher gestartet ODER ein Projekt
+        damit geoeffnet (der Editor merkt sich geoeffnete Projekte - so zaehlen auch Starts ausserhalb)."""
+        games = settings.get("showGames")
+        shown = {i["appName"]: i for i in lib if i["installed"] and (i["kind"] != "game" or games)}
+        last = {}
+        for h in launch.history():
+            if h["appName"] in shown:
+                last[h["appName"]] = max(last.get(h["appName"], 0), h["time"])
+        use = projects.engine_use(self._engines())
+        for i in shown.values():
+            ts = use.get(os.path.normcase(os.path.abspath(i["path"]))) if i["kind"] in ("engine", "tool") else None
+            if ts:
+                last[i["appName"]] = max(last.get(i["appName"], 0), ts)
+        return sorted(last.items(), key=lambda x: -x[1])
+
+    def _tray_entries(self):
+        """Menue im Infobereich: zuletzt Gestartetes und die Bereiche des Launchers."""
+        pages = [("games", "Spiele"), ("unreal", "Unreal Engine"), ("projects", "UE-Projekte"), ("fab", "Fab-Bibliothek"),
+                 ("store", "Store"), ("downloads", "Downloads"), ("settings", "Einstellungen")]
+        pages = [(k, tr(title)) for k, title in pages if k != "games" or settings.get("showGames")]
+        if not os.path.isfile(os.path.join(DATA_DIR, "library.json")):  # noch nicht angemeldet: hier nichts laden
+            return {"recent": [], "pages": pages}
+        lib = self._epic.library()["items"]
+        titles = {i["appName"]: i["title"] for i in lib}
+        return {"recent": [(a, titles[a]) for a, _ in self._last_used(lib)[:5]], "pages": pages}
+
     @_safe
     def home(self):
         lib = self._epic.library()["items"]
         by_app = {i["appName"]: i for i in lib}
         startable = [i for i in lib if i["installed"] and i["kind"] in ("engine", "tool")]
 
-        # Zuletzt gestartet: ueber den Launcher gestartet ODER ein Projekt damit geoeffnet
-        # (der Editor merkt sich geoeffnete Projekte - so zaehlen auch Starts ausserhalb)
-        last = {}
-        for h in launch.history():
-            if h["appName"] in by_app:
-                last[h["appName"]] = max(last.get(h["appName"], 0), h["time"])
         projs = projects.cached() or projects.scan(self._engines(), self._protected())
-        use = projects.engine_use(self._engines())
-        for i in startable:
-            ts = use.get(os.path.normcase(os.path.abspath(i["path"])))
-            if ts:
-                last[i["appName"]] = max(last.get(i["appName"], 0), ts)
         recent = [{"appName": a, "title": by_app[a]["title"], "kind": by_app[a]["kind"], "time": t,
                    "image": by_app[a].get("image"), "installed": by_app[a]["installed"], "path": by_app[a]["path"]}
-                  for a, t in sorted(last.items(), key=lambda x: -x[1]) if by_app[a]["installed"]
-                  and (by_app[a]["kind"] != "game" or settings.get("showGames"))][:3]
+                  for a, t in self._last_used(lib)[:3]]
 
         # zuletzt benutzt: geoeffnet oder neu angelegt - was spaeter war
         newest = sorted(projs, key=lambda p: -max(p.get("lastOpened") or 0, p.get("created") or 0))[:3]
 
         updates = [{"appName": i["appName"], "title": i["title"], "kind": i["kind"], "image": i.get("image"),
-                    "version": i.get("version"), "latest": i.get("latest")}
+                    "version": i.get("version"), "latest": i.get("latest"), "sharedWith": i.get("sharedWith")}
                    for i in lib if i["installed"] and i.get("updateAvailable")
                    and (i["kind"] not in ("game", "dlc") or settings.get("showGames"))]
         try:
@@ -1568,52 +1692,44 @@ class Api:
         return self._plugin_err(run)
 
 
+def _adopt_mismatch(item, folder):
+    """Schnelle Vorpruefung beim Hinzufuegen, bevor ein Auftrag entsteht: Liegt dort ueberhaupt das Gewaehlte?
+    Die genaue Pruefung gegen Epics Dateiliste macht danach der Auftrag (egl_bridge.adopt)."""
+    if item["kind"] == "engine":
+        found, wanted = projects.engine_version(folder), item["appName"][3:]  # UE_5.7 -> 5.7
+        if not found:
+            return tr("In diesem Ordner wurde keine Unreal Engine gefunden. Bitte den Hauptordner der Installation wählen.")
+        if found != wanted:
+            return tr("In diesem Ordner liegt Unreal Engine {found}, nicht {wanted}.", found=found, wanted=wanted)
+        return None
+    # Spiele und DevKits sind Windows-Programme: in den oberen Ebenen liegt eine .exe. Ebene fuer Ebene suchen,
+    # Programmordner (z. B. ShooterGame/Binaries/Win64) zuerst - DevKits haben Hunderttausende Dateien in Content
+    seen, queue = 0, collections.deque([(folder, 0)])
+    while queue and seen < 50000:
+        path, depth = queue.popleft()
+        try:
+            entries = list(os.scandir(path))
+        except OSError:
+            continue
+        seen += len(entries)
+        for e in entries:
+            try:
+                if e.is_file(follow_symlinks=False) and e.name.lower().endswith(".exe"):
+                    return None
+                if depth < 4 and e.is_dir(follow_symlinks=False):
+                    (queue.appendleft if e.name.lower() in ("binaries", "bin", "win64", "x64") else queue.append)((e.path, depth + 1))
+            except OSError:
+                continue
+    return tr("In diesem Ordner wurde kein Programm und kein Spiel erkannt. Bitte den Hauptordner der Installation wählen.")
+
+
 def _quiet(fn, *args):
     """Hintergrundarbeit, deren Fehler nur ins Protokoll gehen."""
     try:
         fn(*args)
     except Exception:
-        traceback.print_exc()
+        errlog.error(f"ERROR in background work \"{getattr(fn, '__name__', fn)}\"")
         debuglog.exception("background", f"{getattr(fn, '__name__', fn)} fehlgeschlagen")
-
-
-class _Redacted:
-    """Schreibt ins Protokoll, aber ohne Server-Adressen (koennen Zugangs-Token enthalten) -
-    das Protokoll wird bei Problemen evtl. weitergegeben."""
-
-    def __init__(self, f):
-        self._f = f
-
-    def write(self, text):
-        return self._f.write(hide_servers(text))
-
-    def flush(self):
-        self._f.flush()
-
-    def fileno(self):  # faulthandler schreibt direkt in die Datei (nur Python-Stapel, keine Adressen)
-        return self._f.fileno()
-
-    def __getattr__(self, name):
-        return getattr(self._f, name)
-
-
-def _crash_log():
-    """Abstuerze und Fehler in launcher.log festhalten - im Fensterbetrieb gibt es keine Konsole."""
-    path = os.path.join(DATA_DIR, "launcher.log")
-    os.makedirs(DATA_DIR, exist_ok=True)
-    try:
-        if os.path.getsize(path) > 1024 * 1024:
-            os.replace(path, path + ".old")
-    except OSError:
-        pass
-    log = _Redacted(open(path, "a", encoding="utf-8", buffering=1))
-    print(f"=== Start {time.strftime('%Y-%m-%d %H:%M:%S')} Version {APP_VERSION} ===", file=log)
-    sys.stderr = log
-    if sys.stdout is None:
-        sys.stdout = log
-    faulthandler.enable(log)  # auch harte Abstuerze (Python-Stack der Threads)
-    sys.excepthook = lambda *e: traceback.print_exception(*e, file=log)
-    threading.excepthook = lambda a: traceback.print_exception(a.exc_type, a.exc_value, a.exc_traceback, file=log)
 
 
 _instance = {}  # Windows-Handles der laufenden Instanz (duerfen nicht freigegeben werden)
@@ -1717,13 +1833,16 @@ def _tray_texts():
 
 def main(selftest=None):
     started = time.time()
-    _crash_log()
+    errlog.setup(APP_VERSION)  # Fehler- und Absturzprotokoll, vor allem anderen
     debuglog.prune()
     debuglog.log("start", "Launcher startet", version=APP_VERSION, frozen=getattr(sys, "frozen", False),
                  args=sys.argv[1:], exe=sys.executable)
     holder = {}
     if not selftest and not _first_instance(lambda: holder.get("show") and holder["show"]()):
+        errlog.already_running()
         return  # laeuft schon - wurde nach vorn geholt
+    if not selftest:
+        errlog.running()
     start_hidden = autostart.TRAY_ARG in sys.argv[1:]
     # Ohne GPU-Prozess spart die Anzeige ~125 MB (gemessen 242 -> 117 MB);
     # fuer eine Oberflaeche aus Karten und Listen reicht Software-Zeichnen.
@@ -1733,6 +1852,11 @@ def main(selftest=None):
     if not plat.WINDOWS:
         # Vor dem ersten Fenster: nur die eigene Seite darf den Launcher aufrufen (siehe bridge_guard)
         bridge_guard.install()
+        try:  # Symbol in Taskleiste und Startmenue (vor webview.screens - das startet GTK)
+            from backend import desktop_entry
+            desktop_entry.setup(os.path.join(HERE, "ui", "siccora-mark.png"))
+        except Exception:
+            errlog.error("ERROR in main")
     api = Api()
     # gross genug fuer 3 Boxen in voller Breite, aber nie groesser als der Bildschirm
     try:
@@ -1762,6 +1886,18 @@ def main(selftest=None):
         else:
             api.close_app()
 
+    def start_from_tray(app_name):
+        title = next((i["title"] for i in api._epic.library()["items"] if i["appName"] == app_name), app_name)
+        api._tray.notify(tr("{title} wird gestartet …", title=title))
+        res = api.launch_app(app_name)
+        if not res.get("ok"):  # Meldung im Fenster zeigen, das Symbol hat dafuer keinen Platz
+            _bring_to_front(window)
+            window.evaluate_js(f"void trayProblem({json.dumps(res)})")
+
+    def page_from_tray(view):
+        _bring_to_front(window)
+        window.evaluate_js(f"void trayShow({json.dumps(view)})")
+
     def on_closing():
         # X bei "im Infobereich weiterlaufen": nur verstecken, Downloads laufen weiter
         if not api._close_confirmed and api._tray and settings.get("closeToTray"):
@@ -1786,23 +1922,36 @@ def main(selftest=None):
     def on_started():
         # erst jetzt: die Windows-Bausteine (.NET) laedt pywebview beim Start
         if os.name != "nt":
-            return _after_start_common()  # TODO Linux (Phase 1): Infobereich, Abmelde-Ereignis
+            try:
+                from backend import tray_linux  # nur hier: braucht die GLib-Schleife von pywebview
+                api._tray = tray_linux.create(os.path.join(HERE, "ui", "siccora-mark.png"), holder["show"], quit_from_tray,
+                                              _tray_texts(), api._tray_entries, start_from_tray, page_from_tray)
+                if api._tray:
+                    threading.Thread(target=api._tray.preload, daemon=True).start()
+            except Exception:
+                errlog.error("ERROR in on_started")  # ohne Symbol weiter - das X beendet dann normal
+            if start_hidden and not api._tray:
+                holder["show"]()  # still gestartet, aber kein Infobereich: sonst gaebe es keinen Weg zum Fenster
+            return _after_start_common()
         try:
             # Herunterfahren/Abmelden/Installer-Update: nie aufhalten (kein Verstecken, keine Rueckfrage) -
             # laufende Downloads werden pausiert und lassen sich spaeter fortsetzen
             from Microsoft.Win32 import SystemEvents
             SystemEvents.SessionEnding += lambda s, e: setattr(api, "_close_confirmed", True)
         except Exception:
-            traceback.print_exc()
+            errlog.error("ERROR in on_started")
         try:
-            api._tray = Tray(os.path.join(HERE, "ui", "siccora.ico"), holder["show"], quit_from_tray, _tray_texts())
+            api._tray = Tray(os.path.join(HERE, "ui", "siccora.ico"), holder["show"], quit_from_tray, _tray_texts(),
+                             api._tray_entries, start_from_tray, page_from_tray)
+            threading.Thread(target=api._tray.preload, daemon=True).start()
         except Exception:
-            traceback.print_exc()  # ohne Symbol weiter - das X beendet dann normal
+            errlog.error("ERROR in on_started")  # ohne Symbol weiter - das X beendet dann normal
         _after_start_common()
 
     def _after_start_common():
         # einmal nach dem Start: wo gibt es ueberhaupt "Optionen"? (nur fuer neue/aktualisierte Versionen)
         threading.Thread(target=lambda: _quiet(components.refresh_options, api._epic), daemon=True).start()
+        threading.Thread(target=lambda: _quiet(api._epic.fill_partners), daemon=True).start()
         # Meldungen an den Epic Launcher nachholen, die warten mussten, weil er offen war
         def egl_sync_loop():
             from backend import egl_sync
@@ -1824,7 +1973,7 @@ def main(selftest=None):
         try:
             guard_main(window)
         except Exception:
-            traceback.print_exc()  # Sperre fehlgeschlagen - im Protokoll sichtbar
+            errlog.error("ERROR in on_first_load")  # Sperre fehlgeschlagen - im Protokoll sichtbar
     window.events.loaded += on_first_load
     # Kein privater Modus: Anmeldungen bei Fab/Epic im Store-Bereich bleiben erhalten.
     # Eigener Profilordner, getrennt von Edge; liegt in %LOCALAPPDATA%\SiccoraLauncher\webview.
@@ -1835,9 +1984,10 @@ def main(selftest=None):
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
     try:
         webview.start(on_started, gui="edgechromium" if os.name == "nt" else "gtk", debug=bool(os.environ.get("SICCORA_DEBUG")),
+                      icon=None if os.name == "nt" else os.path.join(HERE, "ui", "siccora-mark.png"),  # Fenster-Symbol unter X11
                       private_mode=False, storage_path=os.path.join(DATA_DIR, "webview"), http_port=free_port())
     except Exception:  # noqa: BLE001 - nur protokollieren, beendet wird trotzdem
-        traceback.print_exc()
+        errlog.error("ERROR in main")
     finally:
         if api._tray:
             _quiet(api._tray.close)
@@ -1854,6 +2004,7 @@ def _shutdown(api):
     _quiet(plugin_native.shutdown)  # vom Plugin gestartete Programme (z. B. KI-Vergroesserung)
     if not plat.WINDOWS:
         _quiet(linux_engines.shutdown)  # laufender Engine-Download: abbrechen, halbe Datei weg
+    errlog.closed()
 
 
 def _exit_after(seconds):
@@ -1890,6 +2041,11 @@ def _selftest(window, out_file):
             result["crypto"] = AES.new(bytes(32), AES.MODE_GCM, nonce=bytes(12)).decrypt_and_verify(ct, tag) == b"siccora"
         except Exception as e:  # noqa: BLE001
             result["crypto"] = f"error {e!r}"
+        try:  # Siccora Core im Paket und lauffaehig? (nur Testversionen)
+            result["core"] = "not included" if not rust_core.executable() else subprocess.run([rust_core.executable(), "--version"], capture_output=True, text=True, timeout=20,
+                                            creationflags=plat.NO_WINDOW).stdout.strip()
+        except Exception as e:  # noqa: BLE001
+            result["core"] = f"error {e!r}"
         if os.name != "nt":  # Linux: kann WebKit verschluesselt laden (Epic-Login, Store)? -> GIO-TLS-Modul
             try:
                 from gi.repository import Gio

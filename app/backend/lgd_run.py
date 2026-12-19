@@ -15,6 +15,7 @@ import json
 import logging
 import multiprocessing
 import os
+import posixpath
 import stat
 import sys
 import threading
@@ -24,13 +25,15 @@ import legendary.core as lcore
 from legendary.downloader.mp import manager as dl_manager
 from legendary.downloader.mp.manager import DLManager
 from legendary.downloader.mp.workers import DLWorker, FileWorker
-from legendary.models.downloading import FileTask, TaskFlags
+from legendary.models.downloading import AnalysisResult, FileTask, TaskFlags
 from legendary.models.game import Game, Sidecar
+from legendary.models.manifest import ManifestComparison
 
 try:  # im Paket als backend-Modul, in der Entwicklung als Skript
-    from . import fabdl
+    from . import fabdl, rust_core
 except ImportError:
     import fabdl
+    import rust_core
 
 
 def refresh_single(core, app_name, platform="Windows"):
@@ -66,17 +69,29 @@ def _get_game(self, app_name, update_meta=False, platform="Windows"):
         return Game(app_name=app_name, app_title=_FAB["title"], metadata={}, asset_infos={})
     if update_meta:
         refresh_single(self, app_name, platform)
+    elif os.environ.get("SICCORA_FETCH_META") and not self.lgd.get_game_meta(app_name) and self.login():
+        refresh_single(self, app_name, platform)  # Ubisoft/EA: Daten nicht installierter Spiele raeumt der Launcher weg
     return self.lgd.get_game_meta(app_name)
 
 
 _orig_cdn_manifest = lcore.LegendaryCore.get_cdn_manifest
+_orig_delta_manifest = lcore.LegendaryCore.get_delta_manifest
+_current = {}  # was der Download-Manager nicht erfaehrt, Siccora Core aber braucht
 
 
 def _cdn_manifest(self, game, platform="Windows", disable_https=False):
     if not _FAB:
-        return _orig_cdn_manifest(self, game, platform, disable_https)
-    data, bases = fabdl.fetch(self.lgd.userdata["access_token"], game.app_name, _FAB["asset"], _FAB["namespace"], platform)
-    return data, bases, False, {}
+        result = _orig_cdn_manifest(self, game, platform, disable_https)
+    else:
+        data, bases = fabdl.fetch(self.lgd.userdata["access_token"], game.app_name, _FAB["asset"], _FAB["namespace"], platform)
+        result = data, bases, False, {}
+    _current.update(lgd=self.lgd, app=game.app_name, platform=platform, urls=result[1])
+    return result
+
+
+def _delta_manifest(self, *args):
+    _current["delta"] = _orig_delta_manifest(self, *args)
+    return _current["delta"]
 
 
 def _never_delete_deselected(self, installed_game):
@@ -84,6 +99,37 @@ def _never_delete_deselected(self, installed_game):
     # Launcher uebernommenen Engines kennt es die Auswahl nicht und haelt alle
     # optionalen Teile (Quellcode, Templates ...) fuer abgewaehlt -> nie loeschen.
     print(f"[Siccora] Loeschen abgewaehlter Komponenten fuer {installed_game.app_name} uebersprungen")
+
+
+def unsafe_name(name):
+    """Zeigt ein Dateiname aus Epics Dateiliste aus dem Zielordner heraus? Legendary setzt ihn ungeprueft
+    an den Zielordner. Reine Textpruefung, weil DevKits ueber eine Million Dateien haben."""
+    if not name or "\0" in name or ":" in name:  # ":" = Laufwerk oder versteckter Datenstrom
+        return True
+    name = name.replace("\\", "/")
+    if name.startswith("/"):
+        return True
+    # Windows ignoriert Punkte/Leerzeichen am Ende: ".. " ist dort dasselbe wie ".."
+    return ".." in name and any(len(p) > 1 and not p.strip(". ") for p in name.split("/"))
+
+
+def unsafe_link(name, target):
+    """Zeigt eine Verknuepfung aus der Dateiliste (nur Mac/Linux) aus dem Zielordner heraus?"""
+    if not target:
+        return False
+    target = target.replace("\\", "/")
+    if target.startswith("/") or ":" in target or "\0" in target:
+        return True
+    full = posixpath.normpath(posixpath.join(posixpath.dirname(name.replace("\\", "/")), target))
+    return full == ".." or full.startswith("../")
+
+
+def _refuse_unsafe(manifest):
+    """Vor dem ersten Schreiben: ist auch nur ein Eintrag unsicher, wird gar nichts geladen."""
+    for fm in manifest.file_manifest_list.elements if manifest else ():
+        if unsafe_name(fm.filename) or unsafe_link(fm.filename, fm.symlink_target):
+            print(f"SICCORA_UNSAFE_PATH {fm.filename!r}", flush=True)
+            sys.exit(1)
 
 
 _SILENT_DELETE = TaskFlags.DELETE_FILE | TaskFlags.SILENT
@@ -134,6 +180,8 @@ def _run_analysis_without_tag_deletes(self, *args, **kwargs):
     # waeren deren Dateien weg. Nur erlaubt, wenn der Launcher es ausdruecklich will
     # (Komponenten bewusst abwaehlen) - echte Loeschungen entfallener Dateien
     # (nur DELETE_FILE) bleiben unberuehrt.
+    _refuse_unsafe(kwargs.get("manifest", args[0] if args else None))
+    _refuse_unsafe(kwargs.get("old_manifest", args[1] if len(args) > 1 else None))  # daraus wird geloescht
     if os.environ.get("SICCORA_GROUP_ORDER") == "1":
         # vom Launcher angefordert (nach "zu wenig Zwischenspeicher"): gruppierte Reihenfolge unterschieben -
         # Legendary sortiert die Dateiliste selbst; nur genau dieser Aufruf bekommt unsere Reihenfolge
@@ -165,7 +213,89 @@ def _run_analysis_without_tag_deletes(self, *args, **kwargs):
     written = sum(1 for t in self.tasks if isinstance(t, FileTask)
                   and t.flags & (TaskFlags.OPEN_FILE | TaskFlags.CREATE_EMPTY_FILE))
     print(f"SICCORA_FILES {written}", flush=True)
+    if not result.dl_size and kwargs.get("old_manifest") is None and (self.resume_file or "").endswith(".resume"):
+        # kurz vor Schluss angehaltene Neuinstallation, es fehlen hoechstens leere Dateien. Damit kommt Legendary nicht zurecht
+        # (Absturz, die Installation wird nie eingetragen): Dateien hier anlegen, danach traegt Legendary sie normal ein
+        for task in self.tasks:
+            if isinstance(task, FileTask) and task.flags & TaskFlags.CREATE_EMPTY_FILE:
+                path = os.path.join(self.dl_dir, task.filename)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").close()
+        self.tasks.clear()
+        result.dl_size = result.uncompressed_dl_size = 1
     return result
+
+
+def _saved_list(manifest):
+    """Datei, in der Legendary diese Dateiliste abgelegt hat (aeltere ohne Plattform im Namen)"""
+    paths = [_current["lgd"]._get_manifest_filename(_current["app"], manifest.meta.build_version, p) for p in (_current["platform"], None)]
+    return next((p for p in paths if os.path.isfile(p)), None)
+
+
+def _plan_with_core(dlm, manifest, old_manifest=None, file_install_tag=None, resume=True, patch=True, **other):
+    """Download mit Siccora Core vorbereiten. None = Legendary soll laden, geschrieben ist dann noch nichts."""
+    if not os.environ.get(rust_core.ENV_DOWNLOAD):
+        return None
+    tags = [file_install_tag] if isinstance(file_install_tag, str) else file_install_tag
+    if not _current or _current.get("delta") or not (resume and patch and dlm.resume_file) or any(other.values()) \
+            or tags is not None and "" not in tags:  # Legendary liesse dann das Grundpaket weg
+        print("[Siccora] Sonderfall, Legendary laedt", flush=True)
+        return None
+    new, old = _saved_list(manifest), old_manifest and _saved_list(old_manifest)
+    # gleiche Versionsnummer, anderer Inhalt: Die alte Liste ist dann schon ueberschrieben
+    if not new or old_manifest and (not old or old == new and old_manifest.sha_hash != manifest.sha_hash):
+        print("[Siccora] Dateiliste nicht gespeichert, Legendary laedt", flush=True)
+        return None
+    urls = [dlm.base_url] + [u for u in _current["urls"] if u != dlm.base_url and u.startswith("https://")]
+    try:
+        core = rust_core.Download(new, dlm.dl_dir, dlm.resume_file, urls, dlm.manifest_secrets or {}, dlm.max_workers, tags, old)
+    except (OSError, ValueError) as e:
+        print(f"[Siccora] Siccora Core: {e} - Legendary laedt", flush=True)
+        return None
+    print("[Siccora] Siccora Core laedt", flush=True)
+    plan = core.plan
+    if plan["files"]:
+        print(f"Skipping {plan['files']} files based on resume data.", flush=True)
+    print(f"SICCORA_FILES {plan['total'] - plan['files']}", flush=True)
+    # Bei 0 traegt Legendary nur die Version ein, ohne etwas zu tun. Das stimmt nur, wenn wirklich nichts zu tun ist
+    # (zu schreiben kann auch etwas sein, das ganz aus vorhandenen Dateien entsteht, zu loeschen immer bei neuer Version).
+    idle = plan["total"] == plan["files"] and (dlm.resume_file.endswith(".repair") or old == new)
+    size = 0 if idle else max(plan["download"], 1)
+    dlm.core = core
+    changes = ManifestComparison()  # Legendary schaut nur bei neuen Installationen hinein (Ubisoft-Installer)
+    if not old:
+        changes.added = {f.filename for f in manifest.file_manifest_list.elements}
+    return AnalysisResult(dl_size=size, uncompressed_dl_size=size, install_size=plan["install"], disk_space_delta=plan["space"],
+                          manifest_comparison=changes)
+
+
+def _follow_core(core):
+    """Fortschritt im Format von Legendary ausgeben, bis der Download fertig ist"""
+    mib, began = 1 << 20, time.monotonic()
+    first, last, shown = core.plan["bytes"], (0, 0), began
+    size = max(core.plan["size"] - first, 1)
+    for e in core.events():
+        if e["event"] == "failed":
+            print(f"SICCORA_CORE_FAILED {e['reason']}", flush=True)
+            sys.exit(1)
+        if e["event"] == "done":
+            if e["left"]:
+                print(f"[Siccora] {len(e['left'])} entfallene Dateien liessen sich nicht loeschen", flush=True)
+            return
+        now, loaded, written = time.monotonic(), e["downloaded"], max(e["bytes"] - first, 0)
+        finished = e["files"] == e["total"]
+        if now - shown < 1 and not finished:
+            continue
+        took, part = max(now - shown, 0.001), min(written / size, 1)
+        eta = int((now - began) * (1 - part) / part) if part else 0
+        speed, disk = (loaded - last[0]) / mib / took, max(written - last[1], 0) / mib / took
+        print(f"[DLManager] INFO: = Progress: {part * 100:.2f}% ({e['files']}/{e['total']}), ETA: {eta // 3600:02d}:{eta // 60 % 60:02d}:{eta % 60:02d}\n"
+              f"[DLManager] INFO:  - Downloaded: {loaded / mib:.2f} MiB, Written: {written / mib:.2f} MiB\n"
+              f"[DLManager] INFO:  + Download - {speed:.2f} MiB/s (raw)\n"
+              f"[DLManager] INFO:  + Disk - {disk:.2f} MiB/s (write) / 0.00 MiB/s (read)", flush=True)
+        shown, last = now, (loaded, written)
+    print("[Siccora] Siccora Core hat sich unerwartet beendet", flush=True)
+    os._exit(CRASH_EXIT)
 
 
 _limit = {"until": 0.0, "bps": 0.0}
@@ -243,7 +373,20 @@ class _LimitedManager(DLManager):
     sonst bekaeme er die Original-Arbeiter ohne Tempolimit.
 
     Ausserdem: Legendary merkt nicht, wenn ein Arbeiter abstuerzt, und wartet dann ewig auf dessen
-    Download-Stueck. Und stirbt der Manager selbst, haelt Legendary den Download fuer fertig."""
+    Download-Stueck. Und stirbt der Manager selbst, haelt Legendary den Download fuer fertig.
+
+    Laedt Siccora Core (Einstellung), steht er in core und es startet gar kein eigener Prozess."""
+
+    core = None
+
+    def run_analysis(self, *args, **kwargs):
+        return _plan_with_core(self, *args, **kwargs) or super().run_analysis(*args, **kwargs)
+
+    def start(self):
+        if self.core:
+            self.core.start()
+        else:
+            super().start()
 
     def run_real(self):
         _die_with_parent()
@@ -276,11 +419,18 @@ class _LimitedManager(DLManager):
             os._exit(CRASH_EXIT)
 
     def join(self, timeout=None):
+        if self.core:
+            _follow_core(self.core)
+            if self.resume_file.endswith(".repair"):
+                # der Core raeumt seine Merkliste weg - Legendary nimmt "muss geprueft werden" nur zurueck, wenn sie da ist
+                open(self.resume_file, "w").close()
+            return
         super().join(timeout)
         if self.exitcode:  # sonst traegt Legendary die unvollstaendige Installation als fertig ein
             time.sleep(0.5)
             print(f"[Siccora] Download-Prozess abgestuerzt (Code {self.exitcode})", flush=True)
             os._exit(CRASH_EXIT)
+        rust_core.clear_parts(self.dl_dir)  # falls Siccora Core diesen Download begonnen hatte
 
 
 def _no_dlc_lookup(self, app_name, platform="Windows"):
@@ -322,6 +472,7 @@ def _writable(full):
 
 
 def _delete_filelist(path, filenames, *args, **kwargs):
+    filenames = [n for n in filenames if not unsafe_name(n)]  # nie ausserhalb des Ordners loeschen
     for name in filenames:
         _writable(os.path.join(path, name))
     return _orig_delete_filelist(path, filenames, *args, **kwargs)
@@ -362,6 +513,7 @@ lcli.validate_files = _validate_without_cache
 
 lcore.LegendaryCore.get_game = _get_game
 lcore.LegendaryCore.get_cdn_manifest = _cdn_manifest
+lcore.LegendaryCore.get_delta_manifest = _delta_manifest
 lcore.LegendaryCore.get_dlc_for_game = _no_dlc_lookup
 lcore.LegendaryCore.uninstall_tag = _never_delete_deselected
 DLManager.run_analysis = _run_analysis_without_tag_deletes

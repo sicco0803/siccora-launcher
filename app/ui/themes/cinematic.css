@@ -39,8 +39,8 @@
 :root[data-theme="cinematic"] nav { padding: 0 12px; }
 :root[data-theme="cinematic"] .nav { padding: 10px 12px; gap: 14px; }
 :root[data-theme="cinematic"] .nav .ico { width: 22px; height: 22px; }
-:root[data-theme="cinematic"] :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot, .mini) { transition: opacity .15s; }
-:root[data-theme="cinematic"] .side:not(:hover):not(:has(:focus-visible)) :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot, .mini) {
+:root[data-theme="cinematic"] :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot) { transition: opacity .15s; }
+:root[data-theme="cinematic"] .side:not(:hover):not(:has(:focus-visible)) :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot) {
   opacity: 0; pointer-events: none;
 }
 :root[data-theme="cinematic"] .side .count { position: absolute; left: 30px; top: 3px; margin: 0; font-size: 10px; padding: 0 5px; }
@@ -53,7 +53,7 @@
 :root[data-theme="cinematic"][data-menu="open"] { --rail: 224px; }
 :root[data-theme="cinematic"][data-menu="open"] .side,
 :root[data-theme="cinematic"][data-menu="open"] .side:is(:hover, :has(:focus-visible)) { width: var(--rail); box-shadow: none; transition: none; }
-:root[data-theme="cinematic"][data-menu="open"] .side :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot, .mini) {
+:root[data-theme="cinematic"][data-menu="open"] .side :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot) {
   opacity: 1 !important; pointer-events: auto !important;  /* beats the rule for the collapsed bar */
 }
 :root[data-theme="cinematic"][data-menu="open"] .count { position: static; margin-left: auto; }

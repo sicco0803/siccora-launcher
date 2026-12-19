@@ -55,7 +55,7 @@ Developed and maintained by Mike Rieckhoff ([@sicco0803](https://github.com/sicc
 - **Sign-in** through Epic's own login window, also with Steam and other
   providers
 - **Launcher updates** from GitHub releases, with patch notes shown before
-  updating; only signed setups with a matching checksum are installed
+  updating; only updates signed by Siccora Studio with a matching checksum are installed
 - **Designs:** Siccora Ember (default), Siccora Classic, Modern, ModernGrey,
   Lumen, Cinematic, Light and Sand. More designs can be installed from the
   catalog (Settings → Appearance → Discover) or from a file. Make your own in the
@@ -151,7 +151,7 @@ app/
     linux_engines.py   Unreal Engine for Linux: download, setup, move, uninstall
     proton.py          Proton/Wine for games on Linux (incl. anti-cheat runtimes)
     plat.py            platform differences (folders, file dialogs, Windows/Linux)
-    release_keys.py    trusted keys for signed Linux updates (ed25519.py)
+    release_keys.py    trusted keys for signed launcher updates (ed25519.py)
     tray.py            icon in the notification area
     autostart.py       start with Windows
     settings.py        settings
@@ -205,8 +205,11 @@ Creates in `dist\`:
 - `SiccoraLauncher-<version>-portable.zip`: unpack and run
 - `SiccoraLauncher-<version>-Setup.exe`: installer (requires Inno Setup 6)
 
-The Linux AppImage is built by `packaging/build-linux.sh` (on Linux / in CI) and
-signed with `packaging/sign_appimage.py`.
+Downloads and file checks are done by Legendary.
+
+The Linux AppImage is built by `packaging/build-linux.sh` (on Linux / in CI).
+Both the setup and the AppImage are then signed with `packaging/sign_release.py`;
+the launcher only installs updates that come with a valid `.sig` file.
 
 New version: raise `APP_VERSION` in `app/main.py` and run `build.ps1`. The new
 setup installs over the old one (fixed `AppId` in `packaging/installer.iss`,

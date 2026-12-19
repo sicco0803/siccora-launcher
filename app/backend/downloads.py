@@ -18,12 +18,13 @@ import sys
 import threading
 import time
 
-from . import debuglog, egl_v2, engine_plugin
+from . import debuglog, egl_v2, engine_plugin, errlog
 from .epic import DATA_DIR, legendary_dir, write_json
-from . import settings
+from . import rust_core, settings
 from .fab_install import copy_into_place
 from .i18n import tr
 from . import plat
+from .projects import _shell_folders
 from .vault import mark_kept
 
 if getattr(sys, "frozen", False):
@@ -35,6 +36,13 @@ else:
     LEGENDARY = [PY, os.path.join(os.path.dirname(__file__), "lgd_run.py"), "-A", "120"]  # -A: API-Timeout
     BRIDGE = [PY, os.path.join(os.path.dirname(__file__), "egl_bridge.py")]
 JOBS_FILE = os.path.join(DATA_DIR, "jobs.json")
+# Warum ein Download scheiterte (Meldungen von Siccora Core, zu wenig Platz auch von Legendary)
+DOWNLOAD_PROBLEM = {
+    "network": "Keine Verbindung zum Download-Server. „Erneut versuchen“ macht an derselben Stelle weiter.",
+    "server": "Epics Server liefert einen Teil des Downloads nicht oder nur beschädigt. Bitte später erneut versuchen.",
+    "disk-full": "Nicht genug Speicherplatz.",
+    "file": "Eine Datei ließ sich nicht schreiben. Bitte schließe das Programm, falls es läuft, und klicke auf „Erneut versuchen“.",
+}
 OPEN = ("queued", "running", "paused")  # noch nicht erledigt
 NO_WINDOW = plat.NO_WINDOW
 
@@ -70,8 +78,28 @@ ACTION_LABEL = {"install": "Installieren", "update": "Update", "uninstall": "Dei
                 "engineplugin": "Fab-Plugin"}
 
 
+ACTIVITY_MAX = 900  # Messpunkte je Auftrag; darueber werden je zwei zusammengefasst
+
+
+def _sample(job):
+    """Ein Messpunkt fuer den Aktivitaetsgraphen, hoechstens einer pro Sekunde:
+    [Sekunden, Download, Schreiben, Lesen beim Pruefen]. Lange Auftraege behalten ihren ganzen Verlauf,
+    nur grober - so bleibt die Liste klein."""
+    start = job.setdefault("activityStart", time.time())
+    points = job.setdefault("activity", [])
+    now = round(time.time() - start, 1)
+    if points and now - points[-1][0] < 1:  # Pruefen meldet viele Male pro Sekunde
+        return
+    verifying = job.get("phase") == "verify"
+    points.append([now, 0.0 if verifying else job.get("speed") or 0.0, 0.0 if verifying else job.get("writeSpeed") or 0.0,
+                   job.get("readSpeed") or 0.0 if verifying else 0.0])
+    if len(points) > ACTIVITY_MAX:
+        points[:] = [[b[0]] + [(x + y) / 2 for x, y in zip(a[1:], b[1:])] for a, b in zip(points[::2], points[1::2])] + points[len(points) // 2 * 2:]
+
+
 class Downloads:
-    def __init__(self, on_change=None):
+    def __init__(self, on_change=None, owner=None):
+        self._owner = owner or (lambda: None)  # Kennung des angemeldeten Epic-Kontos
         self._jobs = _load_jobs()
         self._ids = itertools.count(max((j["id"] for j in self._jobs), default=0) + 1)
         self._lock = threading.Lock()
@@ -100,7 +128,8 @@ class Downloads:
                    "tags": tags,  # Installation: gewaehlte optionale Komponenten (None = alles wie bisher)
                    "move": move,  # Verschieben: {"from": alter Ordner, "to": neuer Ordner}
                    "status": "queued", "progress": 0.0, "speed": 0.0, "eta": "", "downloadedMb": 0.0,
-                   "downloadMb": None, "installMb": None, "message": "", "log": [], "added": time.time()}
+                   "downloadMb": None, "installMb": None, "message": "", "log": [], "added": time.time(),
+                   "owner": self._owner()}  # Epic-Konto, mit dem geladen wird
             if action == "fab":
                 _vault(job)  # Zwischenordner jetzt festhalten
             self._jobs.append(job)
@@ -113,7 +142,7 @@ class Downloads:
         with self._lock:
             out = []
             for j in self._jobs:
-                row = {k: v for k, v in j.items() if k not in ("log", "repairFiles")}
+                row = {k: v for k, v in j.items() if k not in ("log", "repairFiles", "owner", "activity")}
                 row["message"] = tr(j["message"], **(j.get("msgVars") or {}))
                 row["label"] = tr(j["label"])
                 out.append(row)
@@ -124,6 +153,36 @@ class Downloads:
         with self._lock:
             job = self._get(job_id)
             return {"lines": list((job or {}).get("log") or [])[-lines:]}
+
+    def activity(self, job_id):
+        """Verlauf fuer den Aktivitaetsgraphen: [Sekunde seit Beginn, Download MB/s, Schreiben MB/s]"""
+        with self._lock:
+            return {"samples": list((self._get(job_id) or {}).get("activity") or [])}
+
+    def remove_leftover(self, job_id):
+        """Reste nach dem Deinstallieren loeschen. Der Ordner kommt aus dem Auftrag (von Legendary gemeldet),
+        nie aus der Oberflaeche - und alle Schutzpruefungen laufen hier unmittelbar vor dem Loeschen noch einmal."""
+        with self._lock:
+            job = self._get(job_id) or {}
+            path = (job.get("leftover") or {}).get("path")
+            if job.get("action") != "uninstall" or job.get("status") != "done" or not path:
+                return {"error": tr("Hier gibt es nichts zu löschen.")}
+            if any(j["status"] in OPEN for j in self._jobs):
+                return {"error": tr("Bitte warte, bis alle Downloads fertig oder pausiert sind.")}
+        why = _leftover_unsafe(path, job["appName"])
+        if why:
+            return {"error": tr(why)}
+        debuglog.log("job", "Reste geloescht", app=job["appName"], path=path, files=job["leftover"]["files"])
+        plat.recycle(path)  # in den Papierkorb - wie beim Loeschen von Projekten
+        left = _scan_leftover(path) if os.path.isdir(path) else None
+        with self._lock:
+            job["leftover"] = left if left and left["files"] else None
+            if job["leftover"]:
+                job["message"], job["msgVars"] = ("Die Reste ließen sich nicht in den Papierkorb legen – {n} Dateien "
+                                                  "liegen noch dort (vielleicht geöffnet): {path}"), {"n": left["files"], "path": path}
+            else:
+                job["message"], job["msgVars"] = "Entfernt – die Reste liegen jetzt im Papierkorb.", {}
+        return {"ok": True}
 
     def repair_files(self, job_id):
         """Welche Dateien eine Pruefung neu geladen hat - mit Groesse auf der Platte."""
@@ -173,6 +232,8 @@ class Downloads:
             job = self._get(job_id)
             if not job or job["status"] not in ("paused", "failed"):
                 return {"error": tr("Nichts fortzusetzen.")}
+            if job["action"] != "move" and job.get("owner") and job["owner"] != self._owner():
+                return {"error": tr("Dieser Download gehört zu einem anderen Epic-Konto. Wechsle zuerst zurück zu diesem Konto.")}
             # Legendary zaehlt nach dem Fortsetzen nur den Rest (wieder ab 0 %) -
             # die Anzeige soll beim bisherigen Stand weiterlaufen.
             job["resumeBase"] = job["progress"] if job["status"] == "paused" and job["action"] != "repair" else 0.0
@@ -220,7 +281,7 @@ class Downloads:
 
     def _save(self):
         """Offene Auftraege sichern (ohne Protokoll) - Aufruf nur mit gehaltenem Lock."""
-        keep = [{k: v for k, v in j.items() if k != "log"} for j in self._jobs if j["status"] in OPEN]
+        keep = [{k: v for k, v in j.items() if k not in ("log", "activity")} for j in self._jobs if j["status"] in OPEN]
         try:
             write_json(JOBS_FILE, keep)
         except OSError:
@@ -229,6 +290,8 @@ class Downloads:
     def _cleanup(self, job):
         """Reste eines abgebrochenen Auftrags entfernen."""
         app = job["appName"]
+        if job.get("installPath"):
+            rust_core.clear_parts(job["installPath"])
         try:
             os.remove(os.path.join(legendary_dir(), "tmp", f"{app}.resume"))
         except OSError:
@@ -289,6 +352,9 @@ class Downloads:
                 if job["status"] == "running":
                     job["status"], job["message"] = "failed", hide_servers(f"{type(e).__name__}: {e}")
             debuglog.job_end(job, time.time() - began)
+            if job["status"] == "failed":  # im Fehlerprotokoll: Meldung + letzte Ausgabezeilen
+                errlog.error(f"JOB FAILED: {job.get('title') or job.get('appName')} ({job.get('action')})",
+                             "\n".join([tr(str(job.get("message") or ""), **(job.get("msgVars") or {}))] + list(job.get("log") or [])[-20:]))
             job["activeS"] = (job.get("activeS") or 0) + time.time() - began  # Pausen zaehlen nicht mit
             if job["status"] == "paused":  # Legendary zaehlt nach "Fortsetzen" wieder ab 0
                 job["dlBefore"] = (job.get("dlBefore") or 0) + (job.get("downloadedMb") or 0)
@@ -354,11 +420,22 @@ class Downloads:
                         os.remove(os.path.join(legendary_dir(), "tmp", f"{app}.repair"))
                     except OSError:
                         pass
-                    job.update(phase="verify", verifyBad=0, verifyNum=0, verifyTotal=0, readSpeed=0.0, repairFiles=[])
+                    self._start_check(job, "Bereite Prüfung vor …")
+                    if _core() and self._exec(job, BRIDGE + ["verify", app, "--repair"]) and job.get("afterResult") in ("ok", "bad"):
+                        # Pruefergebnis liegt bereit, Legendary laedt gleich nur noch das Fehlerhafte
+                        job["verified"] = True
+                        job["message"] = ("Prüfung fertig – lade defekte und fehlende Dateien neu …" if job["verifyBad"]
+                                          else "Prüfung fertig – alles in Ordnung.")
+                    elif self._stopped(job):
+                        return
+                    else:  # Legendary prueft selbst
+                        job.pop("verified", None)
+                        self._start_check(job, "Bereite Prüfung vor …")
             if job["action"] == "update" and "oldVersion" not in job:
                 # fuer die Nachkontrolle: nur pruefen, was das Update geschrieben hat (bleibt bei Pause erhalten)
                 job["oldVersion"] = _installed_version(app)
-            job["message"] = "Bereite Prüfung vor …" if job["action"] == "repair" else "Bereite Download vor …"
+            if job["action"] != "repair":
+                job["message"] = "Bereite Download vor …"
             ok = self._exec(job, LEGENDARY + args + _workers())
             if not ok and job["status"] == "running" and job.get("shmNeeded"):
                 # Sehr grosse Pakete (z. B. ARK DevKit) brauchen in Legendarys Reihenfolge mehr Zwischenspeicher
@@ -384,6 +461,10 @@ class Downloads:
                 if not ok and (job.get("shmTooBig") or job.get("shmNeeded")) and job["status"] == "running":
                     return self._fail(job, "Zu wenig Arbeitsspeicher für dieses Paket. Bitte andere Programme schließen "
                                            "oder weniger optionale Komponenten wählen.")
+            if ok and job["status"] == "running" and job["action"] == "install" and not _is_installed(app):
+                # Legendary meldet manche Absagen nur als Text und endet trotzdem ohne Fehler (z. B. Ubisoft-Spiele)
+                problems = [line for line in job["log"] if RE_PROBLEM.search(line)]
+                return self._fail(job, problems[-1] if problems else "Download fehlgeschlagen.")
             if ok and job["status"] == "running" and job["action"] in ("install", "update") and settings.get("verifyAfter"):
                 ok = self._verify_after(job, app)
             if ok and job["status"] == "running":
@@ -405,6 +486,13 @@ class Downloads:
                 job["message"] = ("Fertig – {bad} von {n} Dateien waren defekt oder fehlten und wurden neu geladen."
                                   if bad else "Fertig – alle {n} Dateien sind in Ordnung.")
                 job["msgVars"] = {"bad": bad, "n": job["verifyTotal"]}
+            elif job["action"] == "uninstall" and _note_leftover(job) and not job.get("deleteFailed"):
+                # Legendary loescht nur, was in Epics Dateiliste steht - nachinstallierte Plugins,
+                # Zwischenspeicher und Arbeitsdateien des Editors bleiben liegen
+                left = job["leftover"]
+                job["message"] = ("Entfernt – im Ordner blieben {n} Dateien ({size}) zurück, die nicht zu Epics Dateiliste "
+                                  "gehören, z. B. nachinstallierte Plugins oder Zwischenspeicher.")
+                job["msgVars"] = {"n": left["files"], "size": f"{left['mb']:.0f} MB"}
             elif job["action"] == "uninstall" and job.get("deleteFailed"):
                 # Legendary meldet trotzdem "uninstalled" - der Nutzer soll wissen, dass Reste liegen
                 job["message"] = ("Entfernt – aber {n} Dateien ließen sich nicht löschen (vielleicht von einem "
@@ -595,6 +683,9 @@ class Downloads:
         return job["status"] == "paused"
 
     def _fail(self, job, msg):
+        if job.pop("unsafePath", None):
+            msg = "Die Dateiliste enthält ungültige Pfade. Zur Sicherheit wurde nichts heruntergeladen."
+        msg = DOWNLOAD_PROBLEM.get(job.pop("problem", None), msg)
         if "installed data lock" in msg:
             msg = ("Ein anderes Programm installiert gerade mit Legendary (z. B. eine zweite Launcher-Instanz "
                    "oder Heroic). Bitte warten, bis es fertig ist, und dann erneut versuchen.")
@@ -602,11 +693,16 @@ class Downloads:
         if job["status"] == "running":
             job["status"], job["message"] = "failed", msg
 
+    @staticmethod
+    def _start_check(job, message):
+        job.update(phase="verify", verifyBad=0, verifyNum=0, verifyTotal=0, readSpeed=0.0, progress=0.0, eta="", repairFiles=[],
+                   message=message, msgVars={})
+        job.pop("afterResult", None)
+
     def _verify_after(self, job, app):
         """Nachkontrolle wie beim Epic Launcher; Fehlerhaftes wird gezielt neu geladen.
         Gibt False nur bei Pause/Abbruch oder wenn die Reparatur scheitert."""
-        job.update(phase="verify", verifyBad=0, verifyNum=0, verifyTotal=0, readSpeed=0.0, progress=0.0, eta="", repairFiles=[])
-        job["message"], job["msgVars"] = "Nachkontrolle: prüfe die geschriebenen Dateien …", {}
+        self._start_check(job, "Nachkontrolle: prüfe die geschriebenen Dateien …")
         cmd = BRIDGE + ["verify", app] + ([job["oldVersion"]] if job.get("oldVersion") else [])
         if not self._exec(job, cmd):
             if self._stopped(job):
@@ -648,6 +744,7 @@ class Downloads:
             code = self._exec_once(job, cmd, extra_env)
             if code != CRASH_EXIT or job["status"] != "running":
                 break
+            job["core"] = False  # stuerzte Siccora Core ab, macht Legendary weiter
             debuglog.log("job", "Download-Prozess abgestuerzt", app=job.get("appName"), attempt=attempt + 1)
             if attempt == CRASH_RETRIES:
                 self._fail(job, "Der Download wurde mehrmals unerwartet unterbrochen.")
@@ -667,8 +764,8 @@ class Downloads:
         return code == 0 and job["status"] == "running"
 
     def _exec_once(self, job, cmd, extra_env=None):
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", SICCORA_SETTINGS=settings.PATH,
-                   SICCORA_WORKERS=str(_connections()), **(extra_env or {}))
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", SICCORA_SETTINGS=settings.PATH, **{rust_core.ENV: _core()},
+                   SICCORA_WORKERS=str(_connections()), **{rust_core.ENV_DOWNLOAD: _core_download(job)}, **(extra_env or {}))
         with self._lock:
             if job["status"] != "running":
                 return None
@@ -699,6 +796,12 @@ class Downloads:
             return
         if line.startswith("EGL_BUSY"):
             job["eglBusy"] = True
+        if line.startswith("SICCORA_UNSAFE_PATH"):
+            job["unsafePath"] = True
+        if line.startswith("SICCORA_CORE_FAILED "):
+            job["problem"] = line.split()[1]
+        if "Not enough available disk space" in line:
+            job["problem"] = "disk-full"
         if line.startswith("SICCORA_FILES "):
             # setzen statt addieren: ein neuer Versuch analysiert dieselben Dateien noch einmal;
             # die Reparatur der Nachkontrolle zaehlt nicht zur eigentlichen Installation
@@ -724,12 +827,15 @@ class Downloads:
             num, total = int(m.group(1)), int(m.group(2))
             job.update(phase="verify", verifyNum=num, verifyTotal=total, readSpeed=float(m.group(4)),
                        progress=float(m.group(3)), eta="")
+            _sample(job)
             job["message"], job["msgVars"] = "Prüfe Dateien …", {}
             if num >= total:
                 job["verified"] = True
             return
         job["log"] = (log + [shown])[-200:]
-        if line.startswith(("VERIFY_OK", "VERIFY_BAD", "VERIFY_SKIPPED")):
+        if line.startswith("VERIFY_RESTART"):
+            job.update(verifyBad=0, repairFiles=[])
+        elif line.startswith(("VERIFY_OK", "VERIFY_BAD", "VERIFY_SKIPPED")):
             job["afterResult"] = line.split()[0][7:].lower()
             if line.startswith("VERIFY_OK"):
                 job["verifyTotal"] = job.get("verifyTotal") or int(line.split()[1])
@@ -756,6 +862,7 @@ class Downloads:
                 job["downloadedMb"] = float(dm.group(1))
         elif m := RE_DISK.search(line):
             job["writeSpeed"], job["readSpeed"] = float(m.group(1)), float(m.group(2))
+            _sample(job)
         elif m := RE_CACHE.search(line):
             job["cacheMb"], job["tasks"] = float(m.group(1)), int(m.group(2))
         if m := RE_PROGRESS.search(line):
@@ -871,6 +978,96 @@ def _is_partial_install(job):
     return path not in egl_v2.folders()
 
 
+def _scan_leftover(path):
+    """Was nach dem Deinstallieren im Ordner liegt: Anzahl, Groesse, ob Unreal-Projekte darunter sind.
+    Verknuepfungen (auch Junctions) werden nicht betreten - sie zeigen woandershin."""
+    files = size = links = 0
+    project = False
+    for root, dirs, names in os.walk(path):
+        linked = [d for d in dirs if os.path.islink(os.path.join(root, d)) or os.path.isjunction(os.path.join(root, d))]
+        links += len(linked)
+        dirs[:] = [d for d in dirs if d not in linked]
+        for name in names:
+            links += os.path.islink(os.path.join(root, name))
+            files += 1
+            project = project or name.lower().endswith(".uproject")
+            try:
+                size += os.lstat(os.path.join(root, name)).st_size
+            except OSError:
+                pass
+    return {"path": path, "files": files, "mb": round(size / 1048576, 1), "project": project, "links": links}
+
+
+def _note_leftover(job):
+    """Nach dem Deinstallieren: leere Ordnerreste still entfernen, sonst die Reste am Auftrag vermerken."""
+    path = job.get("removePath")
+    if not path or not os.path.isdir(path):
+        return False
+    left = _scan_leftover(path)
+    if not left["files"]:
+        for root, _, _ in os.walk(path, topdown=False):  # nur leere Ordner; rmdir scheitert an allem anderen
+            try:
+                os.rmdir(root)
+            except OSError:
+                pass
+        return False
+    job["leftover"] = left
+    return True
+
+
+def _installed_folders():
+    """Ordner aller noch installierten Spiele, Engines und DevKits - aus Legendary und beiden Epic Launchern."""
+    found = set()
+    with open(os.path.join(legendary_dir(), "installed.json"), encoding="utf-8") as f:
+        found |= {e.get("install_path") for e in json.load(f).values()}  # unlesbar -> Fehler -> nichts loeschen
+    try:
+        with open(os.path.join(os.environ.get("PROGRAMDATA", r"C:\ProgramData"), "Epic", "UnrealEngineLauncher",
+                               "LauncherInstalled.dat"), encoding="utf-8") as f:
+            found |= {e.get("InstallLocation") for e in json.load(f).get("InstallationList", [])}
+    except FileNotFoundError:
+        pass
+    found |= {e["InstallLocation"] for e in egl_v2.items().values()}  # nur wirklich installierte (mit Dateiliste)
+    return {os.path.normcase(os.path.abspath(p)) for p in found if isinstance(p, str) and p}
+
+
+def _within(inner, outer):
+    """inner ist outer selbst oder liegt darin (verschiedene Laufwerke: nein)"""
+    try:
+        return os.path.commonpath([inner, outer]) == outer
+    except ValueError:
+        return False
+
+
+def _leftover_unsafe(path, app):
+    """None, wenn der Ordner geloescht werden darf - sonst der Grund (wird uebersetzt)."""
+    path = os.path.normcase(os.path.abspath(path))
+    # nie ein Laufwerk, ein Netzwerkpfad oder ein Ordner, in dem Benutzer- oder Systemordner liegen
+    if (path.startswith(("\\\\", "//")) or not os.path.splitdrive(path)[1].strip("\\/")
+            or any(_within(os.path.normcase(os.path.abspath(g)), path) for g in _shell_folders())):
+        return "Dieser Ordner liegt zu weit oben – bitte von Hand löschen."
+    if not os.path.isdir(path) or os.path.islink(path) or os.path.isjunction(path):
+        return "Den Ordner gibt es nicht mehr."
+    try:
+        installed = _installed_folders()
+        with open(os.path.join(legendary_dir(), "installed.json"), encoding="utf-8") as f:
+            still = app in json.load(f)
+    except (OSError, ValueError):
+        return "Die Liste der Installationen ließ sich nicht lesen – zur Sicherheit wird nichts gelöscht."
+    if still:
+        return "Das ist noch als installiert eingetragen."
+    for other in installed:
+        if _within(other, path) or _within(path, other):
+            return "Darin oder darüber liegt noch eine andere Installation – bitte von Hand prüfen."
+    if os.path.isfile(os.path.join(path, "Engine", "Build", "Build.version")):
+        return "Darin liegt noch eine vollständige Engine – bitte von Hand prüfen."
+    scan = _scan_leftover(path)
+    if scan["project"]:
+        return "Darin liegen Unreal-Projekte (.uproject) – deshalb löscht der Launcher hier nichts."
+    if scan["links"]:  # Verknuepfungen zeigen woandershin - was der Papierkorb damit macht, pruefen wir nicht aus
+        return "Darin liegen Verknüpfungen auf andere Ordner – bitte von Hand prüfen."
+    return None
+
+
 # --- Meldungen an den Epic Launcher, die warten muessen, bis er geschlossen ist ---------------
 EGL_PENDING = "egl_pending.json"
 
@@ -950,6 +1147,17 @@ def hide_servers(text):
     return RE_SERVER.sub("[Server]", text)
 
 
+def _is_installed(app):
+    """Steht die Installation in Legendarys Liste? Nicht lesbar -> im Zweifel ja."""
+    try:
+        with open(os.path.join(legendary_dir(), "installed.json"), encoding="utf-8") as f:
+            return app in json.load(f)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
 def _installed_version(app):
     try:
         with open(os.path.join(legendary_dir(), "installed.json"), encoding="utf-8") as f:
@@ -965,6 +1173,18 @@ def _connections():
     # in den Einstellungen (jede Verbindung ist ein eigener Prozess, ~45 MB)
     workers, limit = settings.get("maxWorkers"), settings.get("speedLimit")
     return min(workers, max(2, limit * 2)) if limit else workers
+
+
+def _core():
+    """Siccora Core fuer das Pruefen, leer = abgeschaltet oder nicht vorhanden (dann prueft Legendary)"""
+    return settings.get("fastVerify") and rust_core.executable() or ""
+
+
+def _core_download(job):
+    """Siccora Core fuers Herunterladen, leer = Legendary laedt. Was Legendary begonnen hat, bringt er auch zu Ende
+    (seine halben Dateien kennt nur er). Umgekehrt geht es: abschalten und fortsetzen."""
+    on = plat.WINDOWS and settings.get("coreDownload")
+    return on and job.setdefault("core", not job.get("downloadedMb")) and rust_core.executable() or ""
 
 
 def _workers():

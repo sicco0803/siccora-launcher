@@ -94,7 +94,6 @@
 :root[data-theme-base="modern"] .nav-settings::before { content: ""; position: absolute; left: 12px; right: 12px; top: -6px;
   border-top: 1px solid var(--line-soft); }
 :root[data-theme-base="modern"] .count { border-radius: 999px; padding: 0 7px; font-weight: 600; margin-left: auto; }
-:root[data-theme-base="modern"] .mini { border-left: 0; border-radius: var(--radius-sm); box-shadow: inset 3px 0 0 var(--brand); }
 :root[data-theme-base="modern"] #acc-open { border-left: 0; border-radius: var(--radius-sm); margin: 0 10px; padding-left: 12px; }
 :root[data-theme-base="modern"] #acc-name { font: 600 14px var(--font-body); }
 :root[data-theme-base="modern"] .dot { border-radius: 50%; }

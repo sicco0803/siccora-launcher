@@ -32,6 +32,29 @@ if ($diff) {
     throw "Bauumgebung weicht von packaging\requirements.txt ab"
 }
 
+# Siccora Core (Rust) nur in Testversionen: $env:SICCORA_WITH_CORE = "1". Veroeffentlichte Versionen kommen ohne ihn,
+# bis er Legendary ganz ersetzt (core-rs/PLAN.md) - dann prueft und laedt Legendary wie bisher.
+$withCore = $env:SICCORA_WITH_CORE -eq "1"
+if ($withCore) {
+    # --locked: genau die Bausteine aus Cargo.lock, mit Pruefsummen
+    $cargo = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
+    $core = Join-Path $root "core-rs\target\release\siccora-core.exe"
+    # Fuer HTTPS braucht der Bau "dlltool". Rusts llvm-ar (rustup component add llvm-tools) uebernimmt das unter diesem Namen
+    $llvmAr = Join-Path (& (Join-Path $env:USERPROFILE ".cargo\bin\rustc.exe") --print sysroot) "lib\rustlib\x86_64-pc-windows-gnu\bin\llvm-ar.exe"
+    if (-not (Test-Path $llvmAr)) { throw "Es fehlt: rustup component add llvm-tools" }
+    $tools = Join-Path $root "core-rs\target\tools"
+    New-Item -ItemType Directory -Force $tools | Out-Null
+    Copy-Item $llvmAr (Join-Path $tools "dlltool.exe") -Force
+    $env:PATH = "$tools;$env:PATH"
+    $env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~ --remap-path-prefix=$root=."  # keine privaten Pfade im Programm
+    & $cargo build --release --locked --manifest-path (Join-Path $root "core-rs\Cargo.toml")
+    $built = $LASTEXITCODE
+    Remove-Item Env:RUSTFLAGS
+    if ($built -ne 0) { throw "Siccora Core liess sich nicht bauen" }
+    if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($core)).Contains($env:USERNAME)) { throw "Siccora Core enthaelt private Pfade" }
+}
+else { Write-Host "Ohne Siccora Core (Legendary prueft und laedt)" }
+
 Write-Host "Baue Siccora Launcher $version ..."
 & $py -m PyInstaller (Join-Path $PSScriptRoot "siccora.spec") --noconfirm --clean `
     --distpath (Join-Path $root "dist") --workpath (Join-Path $root "build")
@@ -56,7 +79,10 @@ function Sign-File($file) {
     if ($LASTEXITCODE -ne 0) { throw "Signieren fehlgeschlagen: $file" }
     Write-Host "Signiert: $file"
 }
-if ($env:SICCORA_SIGN_THUMBPRINT) { Sign-File (Join-Path $out "SiccoraLauncher.exe") }
+if ($env:SICCORA_SIGN_THUMBPRINT) {
+    Sign-File (Join-Path $out "SiccoraLauncher.exe")
+    if ($withCore) { Sign-File (Join-Path $out "_internal\siccora-core.exe") }
+}
 else { Write-Warning "Ohne Code-Signatur gebaut (SICCORA_SIGN_THUMBPRINT nicht gesetzt)" }
 
 $size = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum / 1MB

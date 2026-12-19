@@ -5,8 +5,9 @@ Anmeldung, es gehen keine Daten mit), das Setup laden, gegen die Pruefsumme prue
 die GitHub selbst zum Release angibt, und still ueber die alte Version installieren.
 
 Sicherheit: Geladen wird nur von github.com aus genau diesem Repo, nur eine Datei mit
-dem erwarteten Namen, und nur, wenn die Pruefsumme stimmt. Ist die laufende exe
-signiert, muss das Setup vom selben Herausgeber signiert sein.
+dem erwarteten Namen, und nur, wenn die Pruefsumme und die Signatur von Siccora Studio
+(.sig, siehe release_keys) stimmen. Unter Windows muss das Setup zusaetzlich mit dem
+Zertifikat desselben Herausgebers signiert sein wie der laufende Launcher.
 """
 import hashlib
 import json
@@ -25,7 +26,7 @@ from .epic import DATA_DIR
 REPO = "sicco0803/siccora-launcher"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
-# Windows: signiertes Setup. Linux: AppImage + Ed25519-Signatur daneben (<Name>.sig, siehe release_keys)
+# Windows: Setup, Linux: AppImage - beide mit Ed25519-Signatur daneben (<Name>.sig, siehe release_keys)
 ASSET = re.compile(r"^SiccoraLauncher-(\d+(?:\.\d+){1,3})-Setup\.exe$") if plat.WINDOWS else     re.compile(r"^SiccoraLauncher-(\d+(?:\.\d+){1,3})-x86_64\.AppImage$")
 SIG_MAX = 4096
 CACHE = os.path.join(DATA_DIR, "self_update.json")
@@ -92,12 +93,13 @@ def _fetch():
         m = ASSET.match(a.get("name", ""))
         url = a.get("browser_download_url", "")
         digest = a.get("digest") or ""
-        if m and url.startswith(DOWNLOAD_PREFIX) and digest.startswith("sha256:"):
+        # Version im Dateinamen (mitsigniert) = Version des Releases: sonst liesse sich ein altes Setup als neu ausgeben
+        if m and url.startswith(DOWNLOAD_PREFIX) and digest.startswith("sha256:") \
+                and _version(m.group(1)) == _version(data.get("tag_name")):
             setup = {"name": a["name"], "url": url, "sha256": digest[7:].lower(), "size": a.get("size", 0)}
-            if not plat.WINDOWS:  # Linux: ohne Signaturdatei kein Update
-                sig = next((s for s in assets if s.get("name") == a["name"] + ".sig"
-                            and str(s.get("browser_download_url", "")).startswith(DOWNLOAD_PREFIX)), None)
-                setup = {**setup, "sig": sig["browser_download_url"]} if sig else None
+            sig = next((s for s in assets if s.get("name") == a["name"] + ".sig"
+                        and str(s.get("browser_download_url", "")).startswith(DOWNLOAD_PREFIX)), None)
+            setup = {**setup, "sig": sig["browser_download_url"]} if sig else None  # ohne Signaturdatei kein Update
     return {"tag": data.get("tag_name"), "page": data.get("html_url"), "draft": data.get("draft"),
             "prerelease": data.get("prerelease"), "setup": setup, "notes": parse_notes(data.get("body")),
             "checked": time.time()}
@@ -172,11 +174,11 @@ def download(info):
         debuglog.log("selfupdate", "Pruefsumme passt nicht")
         os.remove(path + ".part")
         raise ValueError("Prüfsumme des Updates stimmt nicht – Download verworfen.")
+    if not _signed_by_siccora(setup, sha.hexdigest()):
+        os.remove(path + ".part")
+        raise ValueError("Das Update ist nicht von Siccora Studio signiert – verworfen.")
     os.replace(path + ".part", path)
     if not plat.WINDOWS:
-        if not _signed_by_siccora(setup, sha.hexdigest()):
-            os.remove(path)
-            raise ValueError("Das Update ist nicht von Siccora Studio signiert – verworfen.")
         os.chmod(path, 0o755)
         return path
     if getattr(sys, "frozen", False):
@@ -191,7 +193,7 @@ def download(info):
 
 
 def _signed_by_siccora(setup, sha256_hex):
-    """Linux: Ed25519-Signatur (.sig) des AppImage pruefen - nur Schluessel aus release_keys."""
+    """Ed25519-Signatur (.sig) des Updates pruefen - nur Schluessel aus release_keys."""
     from . import ed25519, release_keys
     try:
         r = requests.get(setup["sig"], headers={"User-Agent": "SiccoraLauncher"}, timeout=20)
@@ -204,7 +206,7 @@ def _signed_by_siccora(setup, sha256_hex):
             bytes.fromhex(public), release_keys.message(setup["name"], sha256_hex), bytes.fromhex(str(data.get("sig"))))
     except (requests.RequestException, ValueError, TypeError, KeyError):
         ok = False
-    debuglog.log("selfupdate", "AppImage-Signatur", ok=ok)
+    debuglog.log("selfupdate", "Siccora-Signatur", ok=ok)
     return ok
 
 

@@ -2,14 +2,16 @@
 
 Laeuft in einem eigenen Windows-Thread mit eigener Nachrichtenschleife - so haengt es
 nie vom Launcher-Fenster ab und bleibt auch bei verstecktem Fenster bedienbar.
-Linksklick oeffnet den Launcher, Rechtsklick zeigt "Oeffnen" und "Beenden".
+Linksklick oeffnet den Launcher. Rechtsklick zeigt wie beim Epic Launcher das zuletzt Gestartete
+und die Bereiche des Launchers, dazu "Oeffnen" und "Beenden".
 """
 import threading
+from . import errlog
 
 # Farben wie in ui/styles.css
 _COLORS = {"bg": "#15110E", "surface": "#1E1A17", "raised": "#2A2420", "line": "#3A322C", "line_soft": "#2C2622",
            "ink": "#F4F0EA", "muted": "#A79C93", "brand": "#E8A030"}
-ITEM_W, ITEM_H, HEAD_H = 236, 36, 44
+ITEM_W, ITEM_H, HEAD_H = 204, 28, 36
 
 
 def _color(name):
@@ -68,6 +70,7 @@ def _menu_renderer():
 
 
 def _styled_menu():
+    from System.Drawing import Size
     from System.Windows.Forms import ContextMenuStrip, Padding
     menu = ContextMenuStrip()
     menu.Renderer = _menu_renderer()
@@ -75,6 +78,8 @@ def _styled_menu():
     menu.ShowCheckMargin = False
     menu.BackColor = _color("surface")
     menu.Padding = Padding(1)
+    menu.MinimumSize = Size(ITEM_W + 1, 0)  # feste Breite, siehe _item
+    menu.MaximumSize = Size(ITEM_W + 1, 0)
     menu.Opened += lambda s, e: _square_frame(s.Handle.ToInt64())
     return menu
 
@@ -100,13 +105,16 @@ def _item(menu, text, header=False, divider=False, icon_path=None):
     gedaempfte Grossschrift, beim Darueberfahren hellere Flaeche mit orangem Balken."""
     from System.Drawing import Icon, Rectangle, Size, SolidBrush
     from System.Windows.Forms import TextFormatFlags, TextRenderer, ToolStripMenuItem
-    item = ToolStripMenuItem(text)
+    # ohne Text: Windows misst ihn sonst mit und macht das Menue breiter als die Eintraege
+    item = ToolStripMenuItem("")
+    item.AccessibleName = text
     item.AutoSize = False
     item.Size = Size(ITEM_W, HEAD_H if header else ITEM_H)
     item.Enabled = not header
-    font = _font(12 if header else 11, bold=header)
-    small = Icon(icon_path, 20, 20) if icon_path else None
-    flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis
+    font = _font(11 if header else 10, bold=header)
+    small = Icon(icon_path, 18, 18) if icon_path else None
+    flags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis \
+        | TextFormatFlags.NoPrefix  # "&" in Spielnamen ist kein Tastenkuerzel
 
     def paint(s, e):
         g, w, h = e.Graphics, s.Width, s.Height
@@ -117,22 +125,27 @@ def _item(menu, text, header=False, divider=False, icon_path=None):
         if divider or header:
             y = 0 if divider else h - 1
             g.FillRectangle(SolidBrush(_color("line_soft")), Rectangle(0, y, w, 1))
-        x = 16
+        x = 14
         if small is not None:
-            g.DrawIcon(small, Rectangle(14, (h - 20) // 2, 20, 20))
-            x = 44
+            g.DrawIcon(small, Rectangle(12, (h - 18) // 2, 18, 18))
+            x = 38
         color = _color("ink" if header or hot else "muted")
-        TextRenderer.DrawText(g, s.Text.upper(), font, Rectangle(x, 0, w - x - 12, h), color, flags)
+        TextRenderer.DrawText(g, text.upper(), font, Rectangle(x, 0, w - x - 12, h), color, flags)
     item.Paint += paint
     menu.Items.Add(item)
     return item
 
 
 class Tray:
-    def __init__(self, icon_path, on_open, on_quit, texts):
+    def __init__(self, icon_path, on_open, on_quit, texts, entries=None, on_start=None, on_page=None):
+        """entries() -> {"recent": [(appName, Titel)], "pages": [(Bereich, Titel)]} fuer das Menue."""
         self._icon_path = icon_path
         self._on_open, self._on_quit = on_open, on_quit
+        self._on_start, self._on_page = on_start, on_page
         self._texts = texts  # {"open": ..., "quit": ...}
+        self._entries = entries
+        self._shown = {"recent": [], "pages": []}
+        self._loading = threading.Lock()
         self._ready = threading.Event()
         self._icon = self._menu = self._control = self._context = None
 
@@ -152,23 +165,55 @@ class Tray:
             self._control = Control()
             self._control.CreateControl()  # Fenster-Handle, damit andere Threads hierher melden koennen
             self._menu = _styled_menu()
-            self._header = _item(self._menu, "Siccora Launcher", header=True, icon_path=self._icon_path)
-            self._open_item = _item(self._menu, self._texts["open"])
-            self._open_item.Click += lambda s, e: self._call(self._on_open)
-            self._quit_item = _item(self._menu, self._texts["quit"], divider=True)
-            self._quit_item.Click += lambda s, e: self._call(self._on_quit)
+            self._fill()
 
             icon = NotifyIcon()
             icon.Icon = Icon(self._icon_path)
             icon.Text = "Siccora Launcher"
             icon.ContextMenuStrip = self._menu
             icon.MouseClick += lambda s, e: self._call(self._on_open) if e.Button == MouseButtons.Left else None
+            # schon beim Druecken der Taste: Windows berechnet die Lage des Menues, bevor es "Opening" meldet
+            icon.MouseDown += lambda s, e: self._refresh() if e.Button == MouseButtons.Right else None
             icon.Visible = True
             self._icon = icon
             self._context = ApplicationContext()
         finally:
             self._ready.set()
         Application.Run(self._context)
+
+    def _fill(self):
+        """Menue neu aufbauen."""
+        old = list(self._menu.Items)
+        self._menu.Items.Clear()
+        for item in old:
+            item.Dispose()
+        _item(self._menu, "Siccora Launcher", header=True, icon_path=self._icon_path)
+
+        def add(text, fn, divider=False):
+            _item(self._menu, text, divider=divider).Click += lambda s, e: self._call(fn)
+        add(self._texts["open"], self._on_open)
+        for group, action in (("recent", self._on_start), ("pages", self._on_page)):
+            for n, (key, title) in enumerate(self._shown[group]):
+                add(title, lambda key=key, action=action: action(key), divider=n == 0)
+        add(self._texts["quit"], self._on_quit, divider=True)
+
+    def _load(self):
+        with self._loading:
+            try:
+                self._shown = self._entries()
+            except Exception:  # dann bleibt der letzte Stand stehen
+                errlog.error("ERROR in tray._load")
+
+    def _refresh(self):
+        """Vor dem Aufklappen: Eintraege neu holen. Dauert das zu lange, gilt der letzte Stand."""
+        try:
+            if self._entries:
+                loader = threading.Thread(target=self._load, daemon=True)
+                loader.start()
+                loader.join(0.5)
+            self._fill()
+        except Exception:
+            errlog.error("ERROR in tray._refresh")
 
     @staticmethod
     def _call(fn):
@@ -186,11 +231,12 @@ class Tray:
 
     # --- oeffentlich -----------------------------------------------------------
     def set_texts(self, texts):
-        self._texts = texts
+        self._texts = texts  # das Menue wird bei jedem Aufklappen neu aufgebaut
 
-        def apply():
-            self._open_item.Text, self._quit_item.Text = texts["open"], texts["quit"]
-        self._invoke(apply)
+    def preload(self):
+        """Eintraege einmal vorab laden, damit schon der erste Rechtsklick schnell ist."""
+        if self._entries:
+            self._load()
 
     def notify(self, text):
         """Kurze Windows-Benachrichtigung am Symbol."""

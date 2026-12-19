@@ -1,30 +1,47 @@
 # Baut das Linux-AppImage auf Ubuntu 22.04 (aeltere Basis = laeuft auf vielen Distributionen).
 # Startet bei jedem Push auf den Branch "linux" (privates Dev-Repo) oder von Hand. Signiert wird danach auf
-# Mikes PC (packaging/sign_appimage.py) - der private Schluessel ist nie bei GitHub.
+# Mikes PC (packaging/sign_release.py) - der private Schluessel ist nie bei GitHub.
 name: Linux AppImage
 on:
   push:
     branches: [linux]
   workflow_dispatch:
+    inputs:
+      core:
+        description: Siccora Core einpacken (nur Testversionen)
+        type: boolean
+        default: false
+# Fremde Bauschritte sind auf den genauen Commit festgelegt - ein Name wie "v4" laesst sich nachtraeglich umbiegen.
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
       - name: Systempakete (Kompilieren von PyGObject)
         run: |
           sudo apt-get update
           sudo apt-get install -y libgirepository1.0-dev libcairo2-dev pkg-config gobject-introspection desktop-file-utils
-      - name: Python-Pakete (feste Versionen)
-        run: python -m pip install --upgrade pip && python -m pip install -r packaging/requirements-linux.txt
+      - name: Python-Pakete (feste Versionen, mit Pruefsummen)
+        run: |
+          python -m pip install --require-hashes -r packaging/requirements-linux-build.txt
+          # PyGObject braucht beim Kompilieren ein schon installiertes pycairo - deshalb dieses zuerst
+          sed -n '/^pycairo==/,/[^\\]$/p' packaging/requirements-linux.txt > pycairo.txt
+          python -m pip install --require-hashes --no-build-isolation -r pycairo.txt
+          python -m pip install --require-hashes --no-build-isolation -r packaging/requirements-linux.txt
+      # Siccora Core nur in Testversionen (von Hand gestartet mit core = an), sonst ohne ihn
+      - name: Rust (feste Version)
+        if: inputs.core
+        run: rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
       - name: AppImage bauen
+        env:
+          SICCORA_WITH_CORE: ${{ inputs.core && '1' || '' }}
         run: PYTHON=python bash packaging/build-linux.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: appimage
           path: dist/*.AppImage
@@ -38,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: appimage
       - name: GTK + virtueller Bildschirm (kein WebKit)
@@ -90,7 +107,7 @@ jobs:
         image: ["linuxmintd/mint21.3-amd64", "linuxmintd/mint22-amd64", "linuxmintd/mint22.3-amd64"]
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: appimage
       - name: GTK, WebKit und virtueller Bildschirm

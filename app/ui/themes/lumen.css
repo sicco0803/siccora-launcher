@@ -167,12 +167,10 @@
   color: inherit; font-size: 13px; opacity: 1; transform: none; transition: none;
 }
 
-/* Download mini progress: a slim capsule in the bar */
-:root[data-theme="lumen"] .mini {
-  margin: 0; flex: 0 1 200px; min-width: 120px; padding: 6px 12px; border-radius: 999px; box-shadow: none;
-  background: var(--raised); border: 1px solid var(--line-soft);
-}
-:root[data-theme="lumen"] .mini-title { margin-bottom: 4px; font-size: 11px; }
+/* Download bar at the bottom: the same glass as the top bar (static, no movement inside the blur) */
+:root[data-theme="lumen"] .dlbar { background: var(--glass); backdrop-filter: blur(24px) saturate(1.4); border-top-color: rgba(255, 255, 255, .06); }
+:root[data-theme="lumen"] .dlbar .track { border-radius: 999px; }
+:root[data-theme="lumen"] .dlgraph { border-radius: 14px; }
 
 /* Account on the right */
 :root[data-theme="lumen"] .account {
@@ -187,8 +185,9 @@
 :root[data-theme="lumen"] #acc-open.active { background: var(--raised); border-color: rgba(200, 240, 74, .35); }
 :root[data-theme="lumen"] #acc-name { font-size: 13px; }
 :root[data-theme="lumen"] .acc-manage { font-size: 11px; }
-:root[data-theme="lumen"] .acc-foot { order: -1; margin: 0; flex-direction: column; align-items: flex-end; gap: 0; min-height: 0; line-height: 1.35; }
+:root[data-theme="lumen"] .acc-foot { order: -1; margin: 0; flex-direction: column; flex-wrap: nowrap; align-items: flex-end; gap: 0; min-height: 0; line-height: 1.35; }
 :root[data-theme="lumen"] .acc-foot .link { font-size: 11px; }
+:root[data-theme="lumen"] #acc-switch { flex: none; }
 :root[data-theme="lumen"] .app-version { margin-left: 0; }
 :root[data-theme="lumen"] .dot.on { box-shadow: 0 0 0 3px rgba(110, 227, 160, .18), 0 0 10px rgba(110, 227, 160, .8); }
 @media (max-width: 1180px) {

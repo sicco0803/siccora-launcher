@@ -148,8 +148,6 @@ h2.section:first-child { margin-top: 0; }
 
 /* Downloads */
 .count { background: var(--brand); color: var(--on-brand); font-size: 11px; padding: 0 6px; margin-left: 6px; }
-.mini { margin: 16px 20px 0; padding: 10px 12px; background: var(--raised); border-left: 2px solid var(--brand); font-size: 12px; }
-.mini-title { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 6px; }
 .track { height: 4px; background: var(--line-soft); overflow: hidden; }
 .fill { height: 100%; width: 0; background: var(--brand); transition: width .6s var(--ease); }
 .job { background: var(--surface); border: 1px solid var(--line-soft); border-left: 2px solid var(--line);
@@ -228,6 +226,7 @@ body.store-mode main { overflow: hidden; padding-bottom: 0; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 .field > span { color: var(--faint); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
 .field .pick { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.field .pick input[type="text"] { flex: 1; min-width: 240px; padding: 6px 8px; background: var(--surface); border: 1px solid var(--line); outline: none; font-family: ui-monospace, monospace; }
 .field code { color: var(--ink); background: var(--surface); padding: 4px 8px; border: 1px solid var(--line-soft); word-break: break-all; }
 .check { display: flex; gap: 8px; align-items: center; color: var(--muted); margin-top: 8px; }
 .inst-free { color: var(--faint); font-size: 12px; }
@@ -584,8 +583,15 @@ body { grid-template-columns: 194px minmax(0, 1fr); } /* gemessen mit spike/test
 .acc-manage { color: var(--brand); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acc-arrow { flex: none; color: var(--muted); font-size: 18px; line-height: 1; transition: transform .15s, color .15s; }
 #acc-open:hover .acc-arrow { color: var(--brand); transform: translateX(2px); }
-.acc-foot { display: flex; align-items: center; gap: 8px; margin: 2px 12px 0 20px; min-height: 18px; }
+.acc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 12px 0 20px; min-height: 18px; }
 #acc-logout { flex: none; }
+#acc-switch { flex: 1 0 100%; }
+#acc-switch[hidden] { display: none; }
+.acc-list { display: flex; flex-direction: column; border-top: 1px solid var(--line-soft); max-height: 50vh; overflow: auto; }
+.acc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 46px;
+  border-bottom: 1px solid var(--line-soft); }
+.acc-row > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acc-row .dlc-state { grid-column: 2 / -1; }
 .app-version { all: unset; margin-left: auto; cursor: pointer; color: var(--faint); font-size: 11px; letter-spacing: .04em;
   white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
 .app-version:hover { color: var(--ink); }
@@ -753,3 +759,27 @@ body.has-dock .toast { bottom: calc(24px + var(--dock-h, 0px)); }
 .guide-table th { font-weight: 600; color: var(--muted); font-size: 12.5px; }
 .guide-table td:first-child { min-width: 150px; }
 @media (max-width: 900px) { .guide-cols { grid-template-columns: minmax(0, 1fr); } .guide-toc { display: none; } }
+
+/* Downloadleiste unten (nur waehrend ein Auftrag laeuft); Lage und Breite setzt app.js passend zu <main> */
+.dlbar { position: fixed; bottom: var(--dock-h, 0px); z-index: 6; display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px 16px; padding: 10px clamp(18px, 2.6vw, 48px) 12px; background: var(--surface); border-top: 1px solid var(--line); }
+.dlbar-info { all: unset; cursor: pointer; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dlbar-info:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.dlbar-info:hover .dlbar-title { color: var(--brand); }
+.dlbar-title { font: 500 15px var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dlbar-meta { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dlbar-more { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.dlbar .track { grid-column: 1 / -1; height: 4px; }
+:root body.has-dlbar main { margin-bottom: calc(var(--dock-h, 0px) + var(--dlbar-h, 0px)); }
+body.has-dlbar .toast { bottom: calc(24px + var(--dock-h, 0px) + var(--dlbar-h, 0px)); }
+
+/* Aktivitaetsgraph eines Auftrags (unter "Aktivitaet"): Download als Flaeche, Schreiben als Linie */
+.dlgraph { grid-column: 1 / -1; margin-top: 6px; padding: 10px 12px; background: var(--raised); }
+.dlgraph canvas { display: block; width: 100%; height: 140px; }
+.dlgraph-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.dlgraph-legend .lg-net::before, .dlgraph-legend .lg-disk::before { content: ""; display: inline-block; width: 10px; height: 3px; margin: 0 6px 3px 0; vertical-align: middle; background: var(--brand); }
+.dlgraph-legend .lg-disk::before { background: var(--ok); }
+.dlgraph-legend .lg-read::before { content: ""; display: inline-block; width: 10px; height: 3px; margin: 0 6px 3px 0; vertical-align: middle; background: var(--muted); }
+/* Reste nach dem Deinstallieren: Ordner und zwei Knoepfe in einer Zeile */
+.job .leftover { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 4px; }
+.job .leftover-text { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }

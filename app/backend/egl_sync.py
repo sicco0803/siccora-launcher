@@ -43,7 +43,7 @@ RE_TAGS = re.compile(r"BinaryId \[[0-9a-f]+:[0-9a-f]+:([0-9A-Za-z_.\-]+):[^\]]*\
 
 def egl_running():
     if not plat.WINDOWS:
-        return False  # den Epic Games Launcher gibt es unter Linux nicht
+        return _running_linux()
     try:
         # errors="replace": ein deutsches Windows antwortet mit "ausgefuehrt" (ue in der Konsolen-Codepage) -
         # ohne das bricht das Lesen ab und Update/Pruefen/Entfernen starteten nie
@@ -52,6 +52,22 @@ def egl_running():
     except (OSError, subprocess.SubprocessError):
         return True  # im Zweifel annehmen, er laeuft -> nichts schreiben
     return "epicgameslauncher.exe" in out.lower()
+
+
+def _running_linux():
+    """Laeuft der Epic Launcher fuer Linux (AppImage)? Prozessname, von Linux auf 15 Zeichen gekuerzt."""
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return True  # im Zweifel annehmen, er laeuft -> nichts schreiben
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as f:
+                if f.read().strip() == "EpicGamesLaunch":
+                    return True
+        except OSError:  # Prozess gerade beendet oder nicht lesbar
+            continue
+    return False
 
 
 def valid_guid(guid):
@@ -239,7 +255,7 @@ def needs_sync(app_name, version, install_path, tags, lgd_dir, items_dir=ITEMS_D
     etwas geaendert, gilt seiner (den uebernimmt der Launcher vor dem naechsten Auftrag)."""
     item_path = find_item(app_name, items_dir)
     if not item_path:
-        return False
+        return egl_v2.needs_report(app_name, version, install_path, tags, egl_v2.own_manifest(lgd_dir, app_name, version))
     try:
         item = _read(item_path)
     except (OSError, ValueError):

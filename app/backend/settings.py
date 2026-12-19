@@ -37,6 +37,8 @@ DEFAULTS = {
     "keepAssets": False,       # geladene Fab-Assets im Zwischenordner behalten (wie Epics Vault)
     "closeToTray": False,      # X versteckt nur das Fenster, der Launcher laeuft im Infobereich weiter
     "verifyAfter": True,       # Nachkontrolle nach Installation/Update wie beim Epic Launcher
+    "fastVerify": True,        # Pruefen mit Siccora Core (core-rs), aus = wie frueher mit Legendary
+    "coreDownload": False,     # Herunterladen mit Siccora Core (Test, nur Windows), aus = mit Legendary
     "gameRunner": None,        # nur Linux: Proton/Wine fuer Spiele (Pfad, wie proton.find() ihn liefert)
     "toolRunner": None,        # nur Linux: Proton/Wine fuer DevKits & Tools (leer = wie bei Spielen)
     "engineDir": None,         # nur Linux: Ziel fuer Engines aus dem Launcher-Download (None = Installationsordner bzw. ~/UnrealEngine)
@@ -92,7 +94,7 @@ def save(changes):
         if key == "language":
             if value not in LANGUAGES:
                 return {"error": tr("Unbekannte Sprache.")}
-        elif key in ("showGames", "useEpicVault", "keepAssets", "closeToTray", "verifyAfter", "menuExpanded",
+        elif key in ("showGames", "useEpicVault", "keepAssets", "closeToTray", "verifyAfter", "fastVerify", "coreDownload", "menuExpanded",
                      "pluginsEnabled", "pluginDevMode"):
             value = bool(value)
             if key in ("pluginsEnabled", "pluginDevMode") and not bridge_guard.plugins_supported():

@@ -42,10 +42,6 @@
     <button class="nav nav-settings" data-view="tools" data-i18n-title="Werkzeuge"><svg class="ico" aria-hidden="true"><use href="#i-tools"/></svg><span class="nav-label" data-i18n="Werkzeuge">Werkzeuge</span></button>
     <button class="nav" data-view="settings" data-i18n-title="Einstellungen"><svg class="ico" aria-hidden="true"><use href="#i-settings"/></svg><span class="nav-label" data-i18n="Einstellungen">Einstellungen</span></button>
   </nav>
-  <div class="mini" id="dl-mini" hidden>
-    <div class="mini-title" id="dl-mini-title"></div>
-    <div class="track"><div class="fill" id="dl-mini-fill"></div></div>
-  </div>
   <div class="account">
     <button id="acc-open">
       <span class="dot" id="acc-dot"></span>
@@ -56,6 +52,7 @@
       <span class="acc-arrow" id="acc-arrow" hidden aria-hidden="true">›</span>
     </button>
     <div class="acc-foot">
+      <button class="link" id="acc-switch" hidden data-i18n="Konto wechseln">Konto wechseln</button>
       <button class="link" id="acc-logout" hidden data-i18n="Abmelden">Abmelden</button>
       <button class="app-version" id="app-version" hidden></button>
     </div>
@@ -98,6 +95,7 @@
     <button class="btn big" id="login-start" data-i18n="Mit Epic anmelden">Mit Epic anmelden</button>
     <p class="hint" id="login-status" data-i18n="Es öffnet sich Epics Anmeldefenster. Dein Passwort geht nur an Epic – diese App sieht es nie.">Es öffnet sich Epics Anmeldefenster. Dein Passwort geht nur an Epic – diese App sieht es nie.</p>
     <p class="error" id="login-error"></p>
+    <div id="login-saved" hidden></div>
     <details class="manual">
       <summary data-i18n="Anmeldung klappt nicht? Code manuell einfügen">Anmeldung klappt nicht? Code manuell einfügen</summary>
       <ol>
@@ -184,6 +182,19 @@
   </div>
 </div>
 
+<div class="overlay" id="accdlg" hidden role="dialog" aria-modal="true" aria-labelledby="accdlg-title">
+  <div class="panel">
+    <h2 id="accdlg-title" data-i18n="Konto wechseln">Konto wechseln</h2>
+    <div id="accdlg-list"></div>
+    <p class="hint" data-i18n="Gemerkte Konten bleiben verschlüsselt auf diesem PC. Dein Passwort sieht nur Epic.">Gemerkte Konten bleiben verschlüsselt auf diesem PC. Dein Passwort sieht nur Epic.</p>
+    <p class="error" id="accdlg-error" role="alert"></p>
+    <div class="panel-actions">
+      <button class="btn ghost" id="accdlg-close" data-i18n="Schließen">Schließen</button>
+      <button class="btn" id="accdlg-add" data-i18n="Weiteres Konto anmelden">Weiteres Konto anmelden</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="dlcdlg" hidden role="dialog" aria-modal="true" aria-labelledby="dlc-title">
   <div class="panel wide-panel">
     <h2 id="dlc-title"></h2>
@@ -256,6 +267,16 @@
   </div>
 </div>
 
+<!-- Downloadleiste unten: nur sichtbar, solange ein Auftrag laeuft -->
+<div class="dlbar" id="dl-bar" hidden>
+  <button class="dlbar-info" id="dl-bar-open" data-i18n-title="Zu den Downloads">
+    <span class="dlbar-title" id="dl-bar-title"></span>
+    <span class="dlbar-meta" id="dl-bar-meta"></span>
+  </button>
+  <span class="dlbar-more" id="dl-bar-more" hidden></span>
+  <button class="btn ghost small" id="dl-bar-pause" data-i18n="Pause">Pause</button>
+  <div class="track"><div class="fill" id="dl-bar-fill"></div></div>
+</div>
 <div class="toast" id="toast" hidden></div>
 <script src="i18n.js"></script>
 <script src="lang/fr.js"></script>

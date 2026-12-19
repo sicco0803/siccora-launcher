@@ -30,6 +30,8 @@ def keep(dest):
 a = Analysis(
     [os.path.join(APP, "entry.py")],
     pathex=[APP],
+    # Siccora Core nur in Testversionen (SICCORA_WITH_CORE=1, siehe build-linux.sh). Ohne ihn macht Legendary alles
+    binaries=[(os.path.join(HERE, "..", "core-rs", "target", "release", "siccora-core"), ".")] if os.environ.get("SICCORA_WITH_CORE") == "1" else [],
     datas=[(os.path.join(APP, "ui"), "ui"), (os.path.join(APP, "plugin_sdk"), "plugin_sdk")],
     hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main", "gi", "webview.platforms.gtk"],
     # Pillow gehoert seit den Plugins dazu (Bilder verkleinern, backend/image_ops.py), nur ohne das grosse AVIF
