@@ -29,6 +29,30 @@ def _egl_item(app_name):
     return egl_v2.find(app_name)
 
 
+
+_SPACE_RESERVE = 1024 ** 3   # 1 GiB Luft fuer Zwischenspeicher, Logs und Rundungen
+
+
+def _peak_space(old_files, new_files, changed, added):
+    """Wie viel Platz das Update hoechstens zusaetzlich braucht - gerechnet wie Legendary selbst.
+
+    Dateien werden nacheinander ersetzt: die neue Fassung wird fertig geschrieben, dann verschwindet die
+    alte. Es braucht also nie Platz fuer alle neuen Dateien auf einmal, sondern nur den hoechsten
+    Zwischenstand (Zuwachs bis dahin + die Datei, die gerade geschrieben wird). Entfernte Dateien
+    werden erst am Ende geloescht und zaehlen hier nicht.
+    """
+    current = peak = 0
+    for name in sorted(new_files, key=str.lower):
+        if name in added:
+            current += new_files[name].file_size
+            peak = max(peak, current)
+        elif name in changed:
+            current += new_files[name].file_size
+            peak = max(peak, current)
+            current -= old_files[name].file_size
+    return peak
+
+
 def _installed_manifest(service, app_name, local):
     """Manifest der installierten Version - vom Epic Launcher oder von Legendary."""
     core = service.core
@@ -139,6 +163,7 @@ def _update_preview(service, app_name):
     download = sum(sizes.get(g, 0) for g in needed - old_chunks)
 
     write = sum(new_files[f].file_size for f in changed + added)
+    need = _peak_space(old_files, new_files, set(changed), set(added))
     old_size = sum(fm.file_size for fm in old_files.values())
     new_size = sum(fm.file_size for fm in new_files.values())
     free = shutil.disk_usage(root).free
@@ -169,5 +194,6 @@ def _update_preview(service, app_name):
         "writeMb": write / 1024 / 1024,
         "sizeChangeMb": (new_size - old_size) / 1024 / 1024,
         "freeMb": free / 1024 / 1024,
-        "enoughSpace": free > write * 1.1,
+        "needMb": need / 1024 / 1024,
+        "enoughSpace": free > need * 1.05 + _SPACE_RESERVE,
     }
