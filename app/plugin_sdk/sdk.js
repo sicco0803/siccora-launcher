@@ -66,8 +66,22 @@
     area: (rect) => req('area', rect),
     /** Nur die Leiste ("dock") offizieller Plugins: Hoehe in Pixeln (48-96), 0 = versteckt. */
     dock: (height) => req('dock', Number(height) || 0),
-    /** Nur die Leiste: die Seite des Plugins oeffnen. */
-    showPage: () => req('page.show'),
+    /** Leiste oder Widget: die Seite des Plugins oeffnen. hint (nur Widget, z. B. "cook") kommt dort als info.hint an. */
+    showPage: (hint) => req('page.show', hint == null ? '' : String(hint)),
+    /** Nur Widgets (plugin.json "widget"): Hoehe des Widgets auf der Startseite (40-360 px).
+     *  autoHeight() passt sie von selbst an den Inhalt an. */
+    widget: Object.freeze({
+      height: (px) => req('widget.height', Number(px) || 0),
+      autoHeight: () => {
+        let last = 0;
+        const fit = () => {
+          const h = Math.ceil(document.documentElement.getBoundingClientRect().height);
+          if (h !== last) { last = h; req('widget.height', h).catch(() => {}); }
+        };
+        new ResizeObserver(fit).observe(document.documentElement);
+        fit();
+      },
+    }),
     /** Kurzer Hinweis unten im Launcher. */
     notify: (text) => req('notify', String(text)),
     /** https-Seite im Browser des Nutzers oeffnen. Der Launcher zeigt die Adresse und fragt jedes Mal. Antwort true/false. */

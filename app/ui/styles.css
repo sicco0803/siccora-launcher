@@ -381,6 +381,10 @@ body.home-mode #content { flex: 1 0 auto; display: flex; flex-direction: column;
 .overlay.ask h2 { font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
 #ask-body p { margin: 0; color: var(--muted); }
 #ask-body p + p { margin-top: 10px; }
+.ask-news { margin: 12px 0; padding: 12px 14px; max-height: 34vh; overflow-y: auto; background: var(--raised); border: 1px solid var(--line); border-left: 3px solid var(--brand); }
+.ask-news h3 { margin: 0 0 8px; font-size: 14px; color: var(--ink); }
+.ask-news .update-notes { max-height: none; }
+.ask-news .update-notes + h3 { margin-top: 14px; }
 .btn.danger:focus-visible, .overlay.ask .btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 /* Eigener Anzeigename */
@@ -518,7 +522,24 @@ body { grid-template-columns: 194px minmax(0, 1fr); } /* gemessen mit spike/test
 .home-main > section { max-height: none; }
 .home .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .home .tile .img, .home .tile.free .img { max-height: none; }
-.home-status { flex: 0 0 372px; grid-template-columns: minmax(0, 1fr); }
+.home-status { flex: 0 0 372px; grid-template-columns: minmax(0, 1fr); position: relative; z-index: 1; }
+/* Widgets (Speicherplatz + Plugin-Widgets) unter dem festen Updates-Kasten */
+.home-widgets { display: grid; gap: var(--box-gap); align-content: start; min-width: 0; }
+.home-widgets .widget-slot { margin: 0 -4px -6px; }
+.plugin-frame.widget-frame { height: 72px; min-height: 0; margin: 0; transition: height .18s ease, opacity .2s; }
+.widget-adjust { justify-self: end; font-size: 12px; }
+.widget-row { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-top: 1px solid var(--line-soft); }
+.widget-row { gap: 10px; }
+.widget-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.widget-row .btn.small { min-width: 30px; padding-left: 0; padding-right: 0; justify-content: center; }
+#widget-park { display: none; }
+/* Speicherplatz kompakt: eine Zeile je Laufwerk */
+.disk-list { display: grid; gap: 0; }
+.disk-row { display: grid; grid-template-columns: 26px minmax(40px, 1fr) auto; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line-soft); font-size: 12px; }
+.disk-name { font-weight: 600; color: var(--ink); }
+.disk-free { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; min-width: 72px; }
+.disk-row .track { height: 5px; }
+.disk-note { margin-top: 6px; font-size: 11px; line-height: 1.4; }
 @container (max-width: 1027px) {
   .home-status { flex: 1 0 100%; }
   .home .tile .img, .home .tile.free .img { height: 130px; }
@@ -783,3 +804,22 @@ body.has-dlbar .toast { bottom: calc(24px + var(--dock-h, 0px) + var(--dlbar-h, 
 /* Reste nach dem Deinstallieren: Ordner und zwei Knoepfe in einer Zeile */
 .job .leftover { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 4px; }
 .job .leftover-text { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+/* Eigene Titelleiste (backend/winframe.py): durchsichtig, das Design laeuft darunter durch.
+   Liegt ueber allem, damit Schliessen auch bei offenen Fenstern der Oberflaeche geht. */
+#winbar { position: fixed; inset: 0 0 auto 0; height: 34px; z-index: 1000; display: flex; justify-content: flex-end;
+  app-region: drag; user-select: none; }
+#winbar button { all: unset; app-region: no-drag; width: 46px; height: 34px; display: grid; place-items: center; color: var(--muted);
+  transition: background .12s, color .12s; }
+#winbar button:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); }
+#winbar button:active { background: color-mix(in srgb, var(--ink) 20%, transparent); }
+#winbar button:focus-visible { outline: 2px solid var(--brand); outline-offset: -3px; }
+#winbar button[data-win=close]:hover { background: #C42B1C; color: #fff; }
+#winbar svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.1; shape-rendering: geometricPrecision; }
+#winbar .w-res, #winbar.is-max .w-max { display: none; }
+#winbar.is-max .w-res { display: inline; }
+#winbar .win-top { position: absolute; inset: 0 0 auto 0; height: 4px; app-region: no-drag; cursor: ns-resize; }
+#winbar.is-max .win-top { display: none; }
+:root[data-frame=own] body { padding-top: 34px; }
+:root[data-frame=own] body.nav-left .side { margin-top: -34px; }
+:root[data-frame=own] .overlay { padding: 34px 0; }
+:root[data-frame=own] .overlay .panel { max-height: calc(100vh - 76px); }

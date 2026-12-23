@@ -53,6 +53,27 @@ def _peak_space(old_files, new_files, changed, added):
     return peak
 
 
+def _download_chunks(old_files, new_files, changed, added):
+    """Bausteine (Chunks), die das Update wirklich laedt - gezaehlt wie Legendary selbst.
+
+    Ein alter Baustein wird nur wiederverwendet, wenn er in derselben Datei steckt und dort weit genug reicht. Liegt er
+    in einer anderen Datei (umbenannt, verschoben), wird er neu geladen. Vorher zaehlte die Vorschau jeden irgendwo
+    vorhandenen Baustein als gespart und lag zu niedrig (ARK DevKit: 87 statt 90 GB, Mike 22.12.2026).
+    """
+    load = {cp.guid_num for name in added if not new_files[name].symlink_target for cp in new_files[name].chunk_parts}
+    for name in changed:
+        if new_files[name].symlink_target:
+            continue
+        have = {}
+        for cp in old_files[name].chunk_parts:
+            have.setdefault(cp.guid_num, []).append((cp.offset, cp.offset + cp.size))
+        for cp in new_files[name].chunk_parts:
+            if cp.guid_num not in load and not any(start <= cp.offset and cp.offset + cp.size <= end
+                                                   for start, end in have.get(cp.guid_num, ())):
+                load.add(cp.guid_num)
+    return load
+
+
 def _installed_manifest(service, app_name, local):
     """Manifest der installierten Version - vom Epic Launcher oder von Legendary."""
     core = service.core
@@ -156,11 +177,8 @@ def _update_preview(service, app_name):
     added = [f for f in new_files if f not in old_files]
     removed = [f for f in old_files if f not in new_files]
 
-    # Download: Bausteine (Chunks) der geaenderten/neuen Dateien, die es in der alten Version nicht gab
-    old_chunks = {c.guid_num for c in old.chunk_data_list.elements}
-    needed = {cp.guid_num for f in changed + added for cp in new_files[f].chunk_parts}
     sizes = {c.guid_num: c.file_size for c in new.chunk_data_list.elements}
-    download = sum(sizes.get(g, 0) for g in needed - old_chunks)
+    download = sum(sizes.get(g, 0) for g in _download_chunks(old_files, new_files, changed, added))
 
     write = sum(new_files[f].file_size for f in changed + added)
     need = _peak_space(old_files, new_files, set(changed), set(added))

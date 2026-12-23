@@ -66,6 +66,8 @@ RE_VERIFY_BAD = re.compile(r"File does not match hash|File is missing|treating f
 RE_REMOVING = re.compile(r'Removing ".*" from "(.+)"\.\.\.')
 RE_QUOTED = re.compile(r'"([^"]+)"\s*$')
 MAX_REPAIR_LIST = 20000  # mehr Dateinamen merkt sich der Launcher pro Auftrag nicht
+MSG_EGL_UNFINISHED = ("Der Epic Launcher hat ein Update angefangen und nicht beendet – "
+                      "prüfe einmal alle Dateien und aktualisiere dann …")
 RE_WRITTEN = re.compile(r"Written: ([\d.]+) MiB")
 RE_DISK = re.compile(r"\+ Disk\s+- ([\d.]+) MiB/s \(write\) / ([\d.]+) MiB/s \(read\)")
 RE_CACHE = re.compile(r"Cache usage: ([\d.]+) MiB, active tasks: (\d+)")
@@ -410,7 +412,11 @@ class Downloads:
                 for tag in [""] + [t for t in job["tags"] if t]:
                     args += ["--install-tag", tag]
             if job["action"] == "update":
-                args.append("--update-only")
+                # --repair-and-update: Hat der Epic Launcher ein Update angefangen und nicht beendet, schaltet
+                # Legendary selbst auf "erst alles pruefen" um - ohne diesen Schalter reparierte es dann nur auf die
+                # ALTE Version und aktualisierte nicht (Tester 20.12.2026: Pruefen bei jedem Update-Klick).
+                # So wird gegen die NEUE Version geprueft und in einem Durchgang aktualisiert. Ohne Merker wirkungslos.
+                args += ["--update-only", "--repair-and-update"]
             if job["action"] == "repair":
                 args.append("--repair")
                 if not job.get("verified"):
@@ -465,6 +471,13 @@ class Downloads:
                 # Legendary meldet manche Absagen nur als Text und endet trotzdem ohne Fehler (z. B. Ubisoft-Spiele)
                 problems = [line for line in job["log"] if RE_PROBLEM.search(line)]
                 return self._fail(job, problems[-1] if problems else "Download fehlgeschlagen.")
+            if ok and job["status"] == "running" and job["action"] == "update" and job.get("eglUnfinished") and job.get("oldVersion"):
+                # Im Pruef-Modus loescht Legendary weggefallene Dateien nicht - das macht ein normales Update selbst
+                job["message"], job["msgVars"] = "Entferne Dateien, die es in der neuen Version nicht mehr gibt …", {}
+                if not self._exec(job, BRIDGE + ["dropped", app, job["oldVersion"]]):
+                    if self._stopped(job):
+                        return
+                    debuglog.log("job", "Aufraeumen nach Pruef-Update nicht moeglich", app=app)  # Update selbst ist fertig
             if ok and job["status"] == "running" and job["action"] in ("install", "update") and settings.get("verifyAfter"):
                 ok = self._verify_after(job, app)
             if ok and job["status"] == "running":
@@ -796,6 +809,10 @@ class Downloads:
             return
         if line.startswith("EGL_BUSY"):
             job["eglBusy"] = True
+        if "needs to be verified before updating" in line:
+            # Legendary: Installation ist als "muss geprueft werden" markiert (angefangenes Update im Epic Launcher)
+            job["eglUnfinished"] = True
+            job["message"], job["msgVars"] = MSG_EGL_UNFINISHED, {}
         if line.startswith("SICCORA_UNSAFE_PATH"):
             job["unsafePath"] = True
         if line.startswith("SICCORA_CORE_FAILED "):
@@ -828,7 +845,7 @@ class Downloads:
             job.update(phase="verify", verifyNum=num, verifyTotal=total, readSpeed=float(m.group(4)),
                        progress=float(m.group(3)), eta="")
             _sample(job)
-            job["message"], job["msgVars"] = "Prüfe Dateien …", {}
+            job["message"], job["msgVars"] = (MSG_EGL_UNFINISHED if job.get("eglUnfinished") else "Prüfe Dateien …"), {}
             if num >= total:
                 job["verified"] = True
             return

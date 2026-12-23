@@ -12,6 +12,13 @@
 <link rel="stylesheet" href="themes/_basis.css">
 </head>
 <body class="home-mode">
+<!-- Eigene Titelleiste - nur sichtbar, wenn der Launcher die des Systems ausgeblendet hat (backend/winframe.py) -->
+<div id="winbar" hidden>
+  <span class="win-top" aria-hidden="true"></span>
+  <button type="button" data-win="min" data-i18n-title="Minimieren"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9"/></svg></button>
+  <button type="button" data-win="max" data-i18n-title="Maximieren"><svg viewBox="0 0 12 12" aria-hidden="true"><path class="w-max" d="M2 2h8v8H2z"/><path class="w-res" d="M2 4h6v6H2zM4 4V2h6v6H8"/></svg></button>
+  <button type="button" data-win="close" data-i18n-title="Schließen"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2 2 8 8M10 2l-8 8"/></svg></button>
+</div>
 <!-- Symbole fuer das Menue (nur in den Designs "Modern" und "Cinematic" sichtbar) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11.5h13V9"/><path d="M10 20.5v-6h4v6"/></symbol>

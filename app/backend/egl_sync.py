@@ -156,6 +156,10 @@ def egl_is_newer(app_name, version, install_path, lgd_dir, items_dir=ITEMS_DIR):
         return False
     if not item or not item.get("AppVersionString") or item["AppVersionString"] == version:
         return False
+    if item.get("bNeedsValidation") or item.get("PendingManifestPath") or item.get("bIsIncompleteInstall"):
+        # Ein im Epic Launcher angefangenes, nicht beendetes Update ist kein neuerer Stand. Frueher wurde es
+        # dann erneut uebernommen - samt "muss geprueft werden" - und jedes Update begann wieder mit Pruefen.
+        return False
     if os.path.normcase(os.path.abspath(item.get("InstallLocation") or "")) != os.path.normcase(os.path.abspath(install_path)):
         return False
     ours = glob.glob(os.path.join(lgd_dir, "manifests", f"{glob.escape(app_name)}_*_{glob.escape(version)}.manifest"))

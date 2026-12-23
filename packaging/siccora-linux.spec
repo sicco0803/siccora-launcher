@@ -33,7 +33,7 @@ a = Analysis(
     # Siccora Core nur in Testversionen (SICCORA_WITH_CORE=1, siehe build-linux.sh). Ohne ihn macht Legendary alles
     binaries=[(os.path.join(HERE, "..", "core-rs", "target", "release", "siccora-core"), ".")] if os.environ.get("SICCORA_WITH_CORE") == "1" else [],
     datas=[(os.path.join(APP, "ui"), "ui"), (os.path.join(APP, "plugin_sdk"), "plugin_sdk")],
-    hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main", "gi", "webview.platforms.gtk"],
+    hiddenimports=collect_submodules("legendary") + collect_submodules("backend") + ["main", "gi", "cairo", "gi._gi_cairo", "webview.platforms.gtk"],
     # Pillow gehoert seit den Plugins dazu (Bilder verkleinern, backend/image_ops.py), nur ohne das grosse AVIF
     excludes=["tkinter", "PIL._avif", "PIL.AvifImagePlugin", "PyInstaller", "webview.platforms.winforms", "webview.platforms.edgechromium",
               "webview.platforms.qt", "webview.platforms.cocoa", "clr", "clr_loader", "pythonnet"],

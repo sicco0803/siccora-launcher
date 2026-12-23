@@ -30,9 +30,10 @@ from legendary.models.game import Game, Sidecar
 from legendary.models.manifest import ManifestComparison
 
 try:  # im Paket als backend-Modul, in der Entwicklung als Skript
-    from . import fabdl, rust_core
+    from . import fabdl, net_retry, rust_core  # noqa: F401 - net_retry: Epic-Anfragen wiederholen
 except ImportError:
     import fabdl
+    import net_retry  # noqa: F401
     import rust_core
 
 
@@ -367,6 +368,18 @@ class _LimitedWorker(DLWorker):
         _crash_safe(self, super().run)
 
 
+def _installed_size(manifest, old_manifest=None, file_install_tag=None, file_prefix_filter=None, file_exclude_filter=None, **other):
+    """Groesse aller gewaehlten Dateien. None = unbekannt (Filter nach Namen, nutzt der Launcher nicht).
+
+    Mit Komponenten-Auswahl zaehlt Legendary nur die Dateien, die neu dazukommen, und traegt das als Groesse der ganzen
+    Installation ein (ARK DevKit nach einem Update: 41 statt 781 GiB)."""
+    if file_prefix_filter or file_exclude_filter:
+        return None
+    tags = [file_install_tag] if isinstance(file_install_tag, str) else file_install_tag
+    return sum(fm.file_size for fm in manifest.file_manifest_list.elements
+               if tags is None or any((t in fm.install_tags) or (not t and not fm.install_tags) for t in tags))
+
+
 class _LimitedManager(DLManager):
     """Legendarys Download-Manager laeuft als eigener Prozess und startet dort die Arbeiter.
     Diese Klasse sorgt dafuer, dass der Prozess dieses Modul laedt - auch in der fertigen exe,
@@ -378,8 +391,10 @@ class _LimitedManager(DLManager):
     Laedt Siccora Core (Einstellung), steht er in core und es startet gar kein eigener Prozess."""
 
     core = None
+    installed_size = None  # Groesse der ganzen Installation nach diesem Lauf
 
     def run_analysis(self, *args, **kwargs):
+        self.installed_size = _installed_size(*args, **kwargs)
         return _plan_with_core(self, *args, **kwargs) or super().run_analysis(*args, **kwargs)
 
     def start(self):
@@ -431,6 +446,24 @@ class _LimitedManager(DLManager):
             print(f"[Siccora] Download-Prozess abgestuerzt (Code {self.exitcode})", flush=True)
             os._exit(CRASH_EXIT)
         rust_core.clear_parts(self.dl_dir)  # falls Siccora Core diesen Download begonnen hatte
+
+
+def _prepare_download(self, game, *args, **kwargs):
+    """Nur das Grundpaket installiert (keine optionalen Komponenten): Legendary merkt sich das als leeren Text
+    "install_tags = ", haelt den bei Update und Reparatur aber fuer "nichts festgelegt" und laedt dann ALLE Komponenten
+    (Mike, 22.12.2026: ARK DevKit wollte 650 GB laden). Darum hier ausdruecklich "nur Grundpaket" sagen."""
+    if kwargs.get("file_install_tag") is None:
+        igame = self.get_installed_game(game.app_name)
+        tags = igame.install_tags if igame else None
+        if tags and not any(tags):  # [""] - eine ganz leere Liste heisst dagegen "keine Auswahl bekannt"
+            kwargs["file_install_tag"] = [""]
+            print("[Siccora] Nur Grundpaket installiert - optionale Komponenten bleiben weg", flush=True)
+    dlm, analysis, igame = _orig_prepare_download(self, game, *args, **kwargs)
+    # Nur der Eintrag in der Installationsliste - die Platzpruefung rechnet weiter mit Legendarys Analyse
+    size = getattr(dlm, "installed_size", None)
+    if size is not None:
+        igame.install_size = size
+    return dlm, analysis, igame
 
 
 def _no_dlc_lookup(self, app_name, platform="Windows"):
@@ -516,6 +549,8 @@ lcore.LegendaryCore.get_cdn_manifest = _cdn_manifest
 lcore.LegendaryCore.get_delta_manifest = _delta_manifest
 lcore.LegendaryCore.get_dlc_for_game = _no_dlc_lookup
 lcore.LegendaryCore.uninstall_tag = _never_delete_deselected
+_orig_prepare_download = lcore.LegendaryCore.prepare_download
+lcore.LegendaryCore.prepare_download = _prepare_download
 DLManager.run_analysis = _run_analysis_without_tag_deletes
 lcore.DLManager = _LimitedManager
 dl_manager.DLWorker = _LimitedWorker

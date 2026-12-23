@@ -20,6 +20,8 @@ def main():
         r = plugins.pack_prepare(sys.argv[1], None)
         for w in r["warnings"]:
             print("Warnung:", w)
+        if r["changes"] != "ok":
+            print("Hinweis: changes.json", "enthaelt Fehler" if r["changes"] == "invalid" else f"nennt keine Aenderungen zu {r['manifest']['version']}")
         if r["skippedCount"]:
             print("Weggelassen:", ", ".join(r["skipped"]))
         out = plugins.pack_write(r["token"], None)

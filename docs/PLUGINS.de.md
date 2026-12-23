@@ -168,6 +168,7 @@ Im Entwicklermodus gelten für dein Plugin genau dieselben Grenzen wie später b
 ### Die Plugin-Datei erstellen
 
 1. Erhöhe `version` in `plugin.json` (`1.0.0` → `1.0.1`). Der Katalog nimmt nur höhere Nummern an.
+   Bei einem Update gehört in `changes.json`, was neu ist ([so sieht die Datei aus](#changes-json)).
 2. **Einstellungen → Plugins → Plugin-Datei erstellen …** → deinen Ordner wählen.
 3. Der Launcher prüft alles und zeigt Fehler, Warnungen und Rechte. Fehler musst du beheben.
 4. `<id>-<version>.scplugin` liegt jetzt neben deinem Ordner.
@@ -243,11 +244,13 @@ Baue statt `confirm()` eine eigene kleine Rückfrage in deine Seite, z. B. „zu
 |---|---|---|
 | `id` | ja | 3–41 Zeichen: `a-z`, `0-9`, `-`. Muss über alle Versionen gleich bleiben. |
 | `name`, `author` | ja | höchstens 60 Zeichen |
+| `shortName` | nein | kurzer Name fürs Menü, höchstens 24 Zeichen (ab Launcher 1.3.2); deine Seite zeigt weiter den vollen `name` |
 | `version` | ja | `1.2.3` |
 | `description` | nein | höchstens 300 Zeichen |
 | `homepage` | nein | muss mit `https://` beginnen |
 | `entry` | nein | Startseite, Standard `index.html` |
 | `icon` | nein | `.png`, `.svg`, `.webp`, `.jpg` |
+| `widget` | nein | kleine Seite für die Startseite des Launchers, siehe [Widgets](#widgets) (ab Launcher 1.3.2) |
 | `minLauncher` | nein | älteste Launcher-Version, mit der dein Plugin läuft |
 | `permissions` | nein | siehe unten – bitte nur um das, was du brauchst |
 | `i18n` | nein | übersetzte Texte, siehe unten |
@@ -428,6 +431,30 @@ Zusätzliche Schalter für Spieltexturen (alle normalerweise aus):
 
 16-Bit-Farbe bleibt bei PNG → PNG erhalten, 16-Bit-Graustufen bei PNG und TIFF. Sonst hat das Ergebnis 8 Bit – vergleiche `bits` mit `sourceBits`.
 
+## Widgets
+
+Ein Plugin kann ein kleines Widget für die rechte Spalte der Launcher-Startseite mitbringen – zum Beispiel einen Status
+auf einen Blick. Leg dafür eine zweite HTML-Seite an und trag sie in `plugin.json` ein:
+
+```json
+"widget": "widget.html",
+"minLauncher": "1.3.2"
+```
+
+Das Widget läuft in derselben Sandbox mit denselben Rechten wie deine Plugin-Seite und teilt sich ihr `storage`.
+Den Kasten und die Überschrift (den Namen deines Plugins) zeichnet der Launcher; ein- und ausschalten und sortieren
+kann man Widgets über „Widgets anpassen“. Halte es klein und zeig nur an:
+
+```js
+const info = await siccora.ready();        // info.kind ist hier "widget", auf der Plugin-Seite "page"
+siccora.widget.autoHeight();               // der Kasten wächst mit dem Inhalt (40–360 px)
+// oder: siccora.widget.height(120);
+document.body.onclick = () => siccora.showPage('status');   // öffnet deine Seite; die bekommt info.hint === "status"
+```
+
+Im Widget gehen `fetch`, `storage`, `secret.isSet` und `open`. Dialoge (`secret.request`, `folder`, `files`) und
+`notify` gehören auf die Plugin-Seite. Widgets laufen nur, solange die Startseite offen ist.
+
 ## Aussehen und Sprache
 
 Der Launcher lädt sein Grundaussehen vor deinem. So passt ein Plugin ohne Mehrarbeit dazu:
@@ -466,6 +493,28 @@ Programme werden abgelehnt, auch umbenannte (z. B. eine `.exe`, die als `.png` g
 4. schreibt `<id>-<version>.scplugin` neben deinen Ordner und prüft die fertige Datei noch einmal, so wie es der Launcher eines Nutzers tun würde.
 
 Ohne Launcher (z. B. in einem Skript) macht `python packaging/pack_plugin.py pfad\zu\my-plugin` aus dem Quellcode dasselbe.
+
+### changes.json
+
+Lege neben `plugin.json` eine Datei `changes.json` an. Beim Update zeigt der Launcher daraus „Was ist neu“, bevor der Nutzer zustimmt.
+
+```json
+{
+  "1.1.0": {
+    "en": ["Shows the player list", "Fixed: the counter started at 1"],
+    "de": ["Zeigt die Spielerliste", "Behoben: Der Zähler begann bei 1"]
+  },
+  "1.0.1": ["Fixed: the page stayed empty without internet"]
+}
+```
+
+- Je Version eine Liste mit höchstens 12 Punkten, jeder bis 240 Zeichen, reiner Text ohne Links oder HTML.
+- Sprachen: `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`. Fehlt die Sprache des Nutzers, sieht er Englisch. Eine Liste ohne Sprache gilt
+  als Englisch.
+- Lass ältere Versionen stehen. Wer eine Version übersprungen hat, sieht alle Änderungen seit seiner eigenen, höchstens fünf Versionen.
+- Die Datei ist freiwillig. Fehlt sie, steht im Dialog, dass es zu dieser Version keine Beschreibung gibt. Fehler darin verhindern kein
+  Update, beim Erstellen der Plugin-Datei weist dich der Launcher darauf hin.
+- Launcher bis 1.3.1 zeigen die Hinweise noch nicht an, installieren das Update aber wie gewohnt.
 
 ### Der Plugin-Katalog („Entdecken“)
 

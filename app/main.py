@@ -21,7 +21,7 @@ from backend.tray import Tray
 from backend.downloads import Downloads, _total_ram_mib, egl_pending_flush, egl_startup_check, hide_servers
 from backend.epic import DATA_DIR, LOGIN_URL, EpicService
 from backend.storepanel import GtkStorePanel, StorePanel, guard_main
-from backend import partner, plugin_blocklist, plugin_catalog, plugin_files, plugin_native, plugin_server, plugins, storepanel
+from backend import partner, plugin_blocklist, plugin_catalog, plugin_files, plugin_native, plugin_server, plugins, storepanel, winframe
 from backend.fab_install import KINDS, compatibility, read_project
 from backend.fab_install import plan as fab_plan
 from backend.i18n import set_lang, tr
@@ -31,7 +31,7 @@ from backend.vault import asset_updates, epic_cached, epic_vault_dirs
 
 # im fertigen Paket liegen ui/ usw. im Entpack-Ordner von PyInstaller
 HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 
 # Sprache fest in der Adresse: Fab ignoriert die Browsersprache und entscheidet sonst
 # selbst (bei Mike kam so eine fremde Sprache heraus); Fab: ?lang=de, Epic: /de/ bzw. /en-US/
@@ -993,17 +993,32 @@ class Api:
         info = item and self._epic.partner_of(item)
         if not info:
             return {"error": tr("Eintrag nicht in der Bibliothek gefunden.")}
-        store = info["store"]
         problem = partner.open_game(app_name, info)
-        debuglog.log("partner", "An anderen Launcher uebergeben", app=app_name, store=store, problem=problem)
+        debuglog.log("partner", "An anderen Launcher uebergeben", app=app_name, store=info["store"], problem=problem)
+        if not problem and partner.install_dir(info):
+            launch.record(app_name, item["title"], "game")
+        return self._partner_answer(info, problem)
+
+    @_safe
+    def uninstall_partner(self, app_name):
+        """Anderen Launcher zum Deinstallieren oeffnen - entfernt wird das Spiel dort, nie von uns."""
+        item = self._epic.find(app_name)
+        info = item and self._epic.partner_of(item)
+        if not info:
+            return {"error": tr("Eintrag nicht in der Bibliothek gefunden.")}
+        problem = partner.uninstall(info)
+        debuglog.log("partner", "Zum Deinstallieren uebergeben", app=app_name, store=info["store"], problem=problem)
+        return self._partner_answer(info, problem)
+
+    @staticmethod
+    def _partner_answer(info, problem):
+        store = info["store"]
         if problem == "MISSING":
             return {"missing": True, "store": store, "url": partner.STORES[info["id"]]["url"]}
         if problem == "UNKNOWN":
             return {"error": tr("Dieses Spiel läuft über {store}. Bitte öffne es dort.", store=store)}
         if problem:
             return {"error": tr("{store} konnte nicht geöffnet werden. Bitte versuche es gleich noch einmal.", store=store)}
-        if partner.install_dir(info):
-            launch.record(app_name, item["title"], "game")
         return {"ok": True, "store": store}
 
     @_safe
@@ -1345,6 +1360,15 @@ class Api:
         jobs = self._downloads.list()
         engine = None if plat.WINDOWS else linux_engines.as_job()
         return {"jobs": jobs + [engine] if engine else jobs}
+
+    @_safe
+    def window_state(self):
+        return {"ok": True, "max": winframe.is_maximized(self._window)}
+
+    @_safe
+    def window_cmd(self, what):
+        winframe.command(self._window, str(what))
+        return {"ok": True}
 
     @_safe
     def close_app(self):
@@ -1872,6 +1896,7 @@ def main(selftest=None):
     api._account = panel(window)
     api._window = window
     holder["show"] = lambda: _bring_to_front(window)
+    winframe.install(window)  # eigene Titelleiste statt der des Systems
 
     def ask_close():
         try:

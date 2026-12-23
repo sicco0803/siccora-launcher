@@ -147,10 +147,14 @@ function toast(msg) {
 // Rueckfrage im Launcher-Design statt des Browser-Fensters ("127.0.0.1 says").
 // Erster Absatz = Frage, Rest = Erklaerung. Antwort: true/false.
 // Mit input: { value } gibt es ein Eingabefeld; Antwort: der Text oder null.
-function askConfirm(message, { ok = 'OK', cancel = 'Abbrechen', danger = false, input = null } = {}) {
+function askConfirm(message, { ok = 'OK', cancel = 'Abbrechen', danger = false, input = null, news = null } = {}) {
   const [title, ...rest] = message.split('\n\n');
   $('#ask-title').textContent = title;
   $('#ask-body').innerHTML = rest.map((para) => `<p>${esc(para).replace(/\n/g, '<br>')}</p>`).join('');
+  if (news?.length) {  // "Was ist neu" (Plugin-Update): nach dem ersten Absatz, je Version ein Block
+    $('#ask-body p').insertAdjacentHTML('afterend', `<div class="ask-news" tabindex="0">${news.map((n) => `<h3>${esc(t('Was ist neu in {v}', { v: n.version }))}</h3>
+      <ul class="update-notes">${n.items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`).join('')}</div>`);
+  }
   const yes = $('#ask-ok');
   const no = $('#ask-cancel');
   yes.textContent = t(ok);
@@ -485,7 +489,13 @@ function updateButton(i) {
 // Spiele von Ubisoft und EA: Epic hat nur die Lizenz, installiert und gestartet wird im Launcher des Herstellers
 async function installViaPartner(appName, store) {
   toast(t('{store} wird geöffnet …', { store }));
-  if (await openPartner(await call('open_partner', appName))) state.partnerWait = appName;
+  await openPartner(await call('open_partner', appName));
+}
+
+async function uninstallViaPartner(appName, title, store) {
+  if (!(await askConfirm(t('Deinstallieren über {store}\n\n„{title}“ wird von {store} verwaltet und auch dort deinstalliert. Jetzt {store} öffnen?',
+    { title, store }), { ok: t('{store} öffnen', { store }) }))) return;
+  await openPartner(await call('uninstall_partner', appName));
 }
 
 async function openPartner(res) {
@@ -495,15 +505,16 @@ async function openPartner(res) {
   return false;
 }
 
-// Zurueck aus dem anderen Launcher: ist das Spiel inzwischen installiert?
+// Zurueck aus einem anderen Fenster: wurde ein Ubisoft-/EA-Spiel inzwischen dort installiert oder deinstalliert?
+const partnerInstalls = (lib) => lib.items.filter((i) => i.partner && i.installed).map((i) => `${i.appName}|${i.path}`).sort().join('\n');
 window.addEventListener('focus', async () => {
-  const app = state.partnerWait;
-  if (!app || state.partnerChecking) return;
+  const before = state.library;
+  if (state.partnerChecking || !before?.items.some((i) => i.partner)) return;
   state.partnerChecking = true;
   try {
     const lib = await call('library');
-    if (lib.items.find((i) => i.appName === app)?.installed) {
-      state.partnerWait = null;
+    // nur, wenn die Bibliothek inzwischen nicht anderweitig neu geladen wurde (z. B. Kontowechsel)
+    if (state.library === before && partnerInstalls(lib) !== partnerInstalls(before)) {
       state.library = lib;
       if (['games', 'home'].includes(state.view)) render();
     }
@@ -548,7 +559,8 @@ function itemActions(i, extra = '', tile = false) {
   // in der Box sitzen Update (neben dem Namen) und Entfernen (X oben rechts) woanders
   // Sichtbar: Update/Starten; alles Weitere im Menue "⋯" (sonst brechen die Knoepfe in zwei Zeilen um)
   const entry = (attrs, label, cls = '') => `<button class="more-item${cls}" ${attrs}>${esc(t(label))}</button>`;
-  const menu = i.partner ? entry(`data-folder="${esc(i.path)}"`, 'Ordner öffnen') : [  // den Rest macht der andere Launcher
+  const menu = i.partner ? entry(`data-folder="${esc(i.path)}"`, 'Ordner öffnen')  // den Rest macht der andere Launcher
+    + entry(`data-partner-remove="${app}" data-title="${esc(i.title)}" data-store="${esc(i.partner)}"`, t('Deinstallieren über {store}', { store: i.partner }), ' danger') : [
     // nur, wo es optionale Inhalte gibt (unbekannt = anzeigen, bis der Launcher es weiss)
     i.kind !== 'game' && i.hasOptions !== false ? entry(`data-options="${app}"`, 'Optionen') : '',
     entry(`data-folder="${esc(i.path)}"`, 'Ordner öffnen'),
@@ -973,16 +985,162 @@ async function loadStorage() {
     const s = await call('home_storage');
     const el = $('#status-storage');
     if (!el) return;
-    const html = s.drives.map((d) => `<div class="status-job">
-        <div class="status-row"><span class="tile-title">${esc(d.drive)}</span><span class="tile-sub">${esc(t('{free} GB von {total} GB frei', { free: d.freeGb, total: d.totalGb }))}</span></div>
-        <div class="track"><div class="fill ${d.usedPct >= 90 ? 'full' : ''}" style="width:${d.usedPct}%"></div></div></div>`).join('') +
+    // kompakt: eine Zeile je Laufwerk (Name, Balken, frei); die genaue Angabe steht im Hinweis beim Darueberfahren
+    const html = `<div class="disk-list">${s.drives.map((d) => {
+      const full = t('{free} GB von {total} GB frei', { free: d.freeGb, total: d.totalGb });
+      return `<div class="disk-row" title="${esc(full)}"><span class="disk-name">${esc(d.drive)}</span>
+        <div class="track"><div class="fill ${d.usedPct >= 90 ? 'full' : ''}" style="width:${d.usedPct}%"></div></div>
+        <span class="disk-free">${esc(t('{free} GB frei', { free: d.freeGb }))}</span></div>`;
+    }).join('')}</div>` +
       `<button class="status-link" data-go-local="1"><span>${esc(t('Fab-Downloads'))}</span><span class="tile-size">${esc(mb(s.vaultMb))}</span></button>` +
       // mehrfach gefragt: "warum so wenige Laufwerke?" - es sind bewusst nur die, die der Launcher nutzt
-      `<p class="status-note">${esc(t('Gezeigt werden nur Laufwerke, auf denen Spiele, Engines, DevKits oder Fab-Downloads liegen – und das Laufwerk für neue Installationen.'))}</p>`;
+      `<p class="status-note disk-note">${esc(t('Nur Laufwerke mit Installationen aus dem Launcher, Fab-Downloads und dem Ziel für neue Installationen.'))}</p>`;
     state.storageHtml = html; // beim naechsten Besuch der Startseite sofort zeigen
     if (el.innerHTML !== html) el.innerHTML = html;
   } catch { /* Startseite funktioniert auch ohne */ }
 }
+
+// --- Widgets: rechte Spalte der Startseite (Updates bleibt fest oben) ---------------------------------
+// Eingebaut: "disk" (Speicherplatz). Plugins mit "widget" in plugin.json bringen eine kleine eigene Seite mit,
+// die wie die Plugin-Seite in der Sandbox laeuft. Reihenfolge + Ausgeblendete stehen in settings.homeWidgets.
+const widgetFrames = new Map(); // Plugin-ID -> { kind: 'widget', id, el, version, height }
+function widgetList() {
+  const cfg = state.widgetCfg || { order: [], hidden: [] };
+  const plugins = state.plugins?.enabled ? state.plugins.items.filter((p) => p.active && p.widget) : [];
+  const all = [{ id: 'disk', name: t('Speicherplatz') }, ...plugins.map((p) => ({ id: `plugin:${p.id}`, name: p.name, plugin: p }))];
+  const pos = (w, i) => { const k = cfg.order.indexOf(w.id); return k < 0 ? 1000 + i : k; }; // neue Widgets ans Ende
+  return all.map((w, i) => ({ ...w, pos: pos(w, i), on: !cfg.hidden.includes(w.id) })).sort((a, b) => a.pos - b.pos);
+}
+
+function widgetBox(w) {
+  if (w.id === 'disk') {
+    return `<section class="status-box widget" data-widget="disk"><div class="home-head"><h2>${esc(t('Speicherplatz'))}</h2><button class="link" data-view-go="cleanup">${esc(t('Aufräumen'))}</button></div><div id="status-storage">${state.storageHtml || `<p class="status-empty">${esc(t('Lade …'))}</p>`}</div></section>`;
+  }
+  // Ueberschrift vom Launcher: man sieht immer, welches Plugin das Widget zeigt
+  return `<section class="status-box widget widget-plugin" data-widget="${esc(w.id)}"><div class="home-head"><h2>${esc(w.name)}</h2><button class="link" data-widget-open="${esc(w.plugin.id)}">${esc(t('Öffnen'))}</button></div><div class="widget-slot" data-wslot="${esc(w.plugin.id)}"></div></section>`;
+}
+
+function renderWidgets() {
+  const box = $('#home-widgets');
+  if (!box) return;
+  parkWidgets();
+  const list = widgetList();
+  if (state.widgetEdit) {
+    box.innerHTML = `<section class="status-box widget-edit"><div class="home-head"><h2>${esc(t('Widgets'))}</h2><button class="link" data-widget-done="1">${esc(t('Fertig'))}</button></div>
+      <p class="status-note">${esc(t('Ein- und ausschalten und die Reihenfolge ändern. Plugins können eigene Widgets mitbringen.'))}</p>
+      ${list.map((w, i) => `<div class="widget-row"><label class="switch"><input type="checkbox" data-widget-toggle="${esc(w.id)}" ${w.on ? 'checked' : ''} aria-label="${esc(w.name)}"><span></span></label><span class="widget-name">${esc(w.name)}</span>
+        <button class="btn ghost small" data-widget-move="${esc(w.id)}" data-dir="-1" ${i ? '' : 'disabled'} title="${esc(t('Nach oben'))}" aria-label="${esc(t('Nach oben'))}">↑</button>
+        <button class="btn ghost small" data-widget-move="${esc(w.id)}" data-dir="1" ${i < list.length - 1 ? '' : 'disabled'} title="${esc(t('Nach unten'))}" aria-label="${esc(t('Nach unten'))}">↓</button></div>`).join('')}
+    </section>`;
+  } else {
+    const shown = list.filter((w) => w.on);
+    box.innerHTML = shown.map(widgetBox).join('')
+      + `<button class="link widget-adjust" data-widget-edit="1">${esc(t('Widgets anpassen'))}</button>`;
+  }
+  const live = new Set();
+  for (const slot of box.querySelectorAll('[data-wslot]')) {
+    const p = pluginById(slot.dataset.wslot);
+    if (p) { placeWidget(p, slot); live.add(p.id); }
+  }
+  for (const id of [...widgetFrames.keys()]) if (!live.has(id)) dropWidget(id); // ausgeblendet oder Plugin weg
+  if (box.querySelector('#status-storage')) loadStorage();
+}
+
+// Rahmen eines Plugin-Widgets in seinen Platz setzen - vorhandene nur umhaengen (ohne Neuladen, wo moeglich)
+function placeWidget(p, slot) {
+  let f = widgetFrames.get(p.id);
+  if (f && (f.version !== p.version || !f.el.isConnected)) { dropWidget(p.id); f = null; }
+  if (!f) {
+    const el = document.createElement('iframe');
+    el.className = 'plugin-frame widget-frame';
+    el.setAttribute('sandbox', 'allow-scripts');
+    el.referrerPolicy = 'no-referrer';
+    el.allow = PLUGIN_ALLOW;
+    el.title = p.name;
+    el.style.height = '72px';
+    f = { kind: 'widget', id: p.id, el, version: p.version, height: 72 };
+    el.addEventListener('load', () => { pluginInit(el, p, 'widget'); el.classList.add('ready'); });
+    el.src = `${state.plugins.origin}/p/${encodeURIComponent(p.id)}/${p.widget.split('/').map(encodeURIComponent).join('/')}`;
+    widgetFrames.set(p.id, f);
+    slot.append(el);
+    return;
+  }
+  if (slot.moveBefore) slot.moveBefore(f.el, null); else slot.append(f.el);
+}
+
+// Vor dem Neuzeichnen der Startseite: Rahmen in eine unsichtbare Ablage, damit sie nicht mit dem alten Inhalt verschwinden
+function parkWidgets() {
+  let park = $('#widget-park');
+  if (!park) {
+    park = document.createElement('div');
+    park.id = 'widget-park';
+    park.hidden = true;
+    document.body.append(park);
+  }
+  for (const f of widgetFrames.values()) {
+    if (!f.el.isConnected || f.el.parentElement === park) continue;
+    if (park.moveBefore) park.moveBefore(f.el, null); else park.append(f.el);
+  }
+}
+
+function dropWidget(id) {
+  widgetFrames.get(id)?.el.remove();
+  widgetFrames.delete(id);
+}
+
+// Andere Seite: Widgets beenden (sie laufen nur auf der Startseite)
+function stopWidgets() {
+  for (const id of [...widgetFrames.keys()]) dropWidget(id);
+}
+
+async function saveWidgets(cfg) {
+  state.widgetCfg = cfg;
+  renderWidgets();
+  try {
+    const r = await call('save_settings', { homeWidgets: cfg });
+    if (r?.error) toast(r.error);
+  } catch (err) { toast(err.message); }
+}
+
+function widgetAction(e) {
+  const b = e.target.closest('[data-widget-edit], [data-widget-done], [data-widget-move], [data-widget-open]');
+  if (!b || !b.closest('#home-widgets')) return false;
+  const list = widgetList();
+  if (b.dataset.widgetEdit) { state.widgetEdit = true; renderWidgets(); }
+  else if (b.dataset.widgetDone) { state.widgetEdit = false; renderWidgets(); }
+  else if (b.dataset.widgetOpen) show(`plugin:${b.dataset.widgetOpen}`);
+  else {
+    const ids = list.map((w) => w.id);
+    const i = ids.indexOf(b.dataset.widgetMove);
+    const j = i + Number(b.dataset.dir);
+    if (i < 0 || j < 0 || j >= ids.length) return true;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    saveWidgets({ order: ids, hidden: list.filter((w) => !w.on).map((w) => w.id) });
+    requestAnimationFrame(() => $(`#home-widgets [data-widget-move="${CSS.escape(b.dataset.widgetMove)}"][data-dir="${b.dataset.dir}"]`)?.focus());
+  }
+  return true;
+}
+document.addEventListener('click', (e) => { if (widgetAction(e)) e.stopPropagation(); }, true);
+document.addEventListener('change', (e) => {
+  const c = e.target.closest?.('[data-widget-toggle]');
+  if (!c) return;
+  const list = widgetList();
+  const hidden = list.filter((w) => (w.id === c.dataset.widgetToggle ? !c.checked : !w.on)).map((w) => w.id);
+  saveWidgets({ order: list.map((w) => w.id), hidden });
+});
+
+// Die Spalte rueckt auf Hoehe der Seitenueberschrift (wenn sie neben den Kaesten steht)
+function liftHomeStatus() {
+  const aside = $('.home-status');
+  const bar = $('header.bar');
+  if (!aside || !bar) return;
+  aside.style.marginTop = '';
+  const home = $('.home');
+  const beside = aside.getBoundingClientRect().top - home.getBoundingClientRect().top < 4;
+  const lift = beside ? Math.max(0, aside.getBoundingClientRect().top - bar.getBoundingClientRect().top) : 0;
+  aside.style.marginTop = lift ? `${-lift}px` : '';
+}
+window.addEventListener('resize', () => { if (state.view === 'home') liftHomeStatus(); });
 
 function freeTile(a) {
   const img = a.image ? `<img src="${esc(a.image)}" loading="lazy" decoding="async" alt="">` : '';
@@ -1161,6 +1319,12 @@ function doneInfo(j) {
     files: n0(d.files), dl: mb(d.downloadedMb || 0), written: mb(d.writtenMb || 0), time: duration(d.seconds || 0) }))}</div>`;
 }
 
+// Download-Seite: was laeuft, dann Pausiertes, dann Wartendes in Startreihenfolge, darunter Erledigtes (Neuestes zuerst)
+function jobOrder(list) {
+  const pick = (status) => list.filter((j) => j.status === status);
+  return [...pick('running'), ...pick('paused'), ...pick('queued'), ...list.filter((j) => !OPEN.includes(j.status)).reverse()];
+}
+
 function jobRow(j) {
   const size = j.downloadMb ? ` · ${t('{a} von {b}', { a: mb(j.downloadedMb), b: mb(j.downloadMb) })}` : '';
   const live = j.status === 'running' && j.progress > 0 && j.phase !== 'verify' ? ` · ${j.speed.toFixed(1)} MB/s · ${t('noch {eta}', { eta: j.eta })}` : '';
@@ -1189,8 +1353,11 @@ function jobRow(j) {
   </div>`;
 }
 
-// Downloadleiste unten: nur solange ein Auftrag laeuft, sonst ist dort nichts
-function dlBar(running, waiting) {
+// Downloadleiste unten: nur solange ein Auftrag laeuft - und nicht auf der Download-Seite, dort steht schon alles
+let dlBarJobs = [];   // letzter Stand, damit die Leiste beim Seitenwechsel sofort kommt und geht
+function dlBar(active, waiting) {
+  dlBarJobs = [active, waiting];
+  const running = state.view === 'downloads' ? null : active;
   const bar = $('#dl-bar');
   bar.hidden = !running;
   if (running) {
@@ -2211,7 +2378,7 @@ async function render() {
         <button class="btn ghost small" data-choose-dir="1">${esc(t('Ändern'))}</button>
         ${jobs.some((j) => !OPEN.includes(j.status)) ? `<button class="btn ghost small" data-clear="1">${esc(t('Erledigte ausblenden'))}</button>` : ''}
       </div>
-      <div class="rows">${jobs.length ? [...jobs].reverse().map(jobRow).join('') : `<p class="empty">${esc(t('Keine Downloads.'))}</p>`}</div>`;
+      <div class="rows">${jobs.length ? jobOrder(jobs).map(jobRow).join('') : `<p class="empty">${esc(t('Keine Downloads.'))}</p>`}</div>`;
     document.querySelectorAll('.joblog').forEach((el) => { el.scrollTop = el.scrollHeight; }); // neueste Zeile sichtbar
     document.querySelectorAll('.repairlist[data-job]').forEach((el) => { el.scrollTop = keepScroll[el.dataset.job] || 0; });
     drawGraphs();
@@ -2271,6 +2438,7 @@ async function render() {
     const tiles = (items, card, empty) => (items.length
       ? `<div class="tiles">${items.map(card).join('')}</div>` : `<p class="home-empty">${esc(t(empty))}</p>`);
     const hero = themeHas('hero') && h.recent.length ? heroTile(h.recent[0]) : '';
+    parkWidgets(); // laufende Plugin-Widgets nicht neu laden, nur umhaengen
     $('#content').innerHTML = `<div class="home"><div class="home-main">${hero}
       <section>${head('Gratis auf Fab', `<button class="link" data-url="https://www.fab.com/limited-time-free">${esc(t('Alle auf Fab ansehen'))}</button>`)}
         <div id="home-free">${state.free ? freeTiles(state.free) : `<p class="home-empty">${esc(t('Lade …'))}</p>`}</div></section>
@@ -2279,11 +2447,12 @@ async function render() {
     </div>
     <aside class="home-status">
       ${statusUpdates(h)}
-      <section class="status-box"><div class="home-head"><h2>${esc(t('Speicherplatz'))}</h2><button class="link" data-view-go="cleanup">${esc(t('Aufräumen'))}</button></div><div id="status-storage">${state.storageHtml || `<p class="status-empty">${esc(t('Lade …'))}</p>`}</div></section>
+      <div class="home-widgets" id="home-widgets"></div>
     </aside></div>`;
+    renderWidgets();
+    liftHomeStatus();
     loadThumbs();
     loadFree();
-    loadStorage();
     return;
   }
 
@@ -2863,6 +3032,7 @@ async function show(view, refresh = false) {
   const panel = (x) => x === 'store' || x === 'account'; // eigenes Browser-Element ueber dem Inhalt
   setTimeout(syncPluginArea); // Fensterelement eines Plugins verschwindet mit seiner Seite
   setTimeout(syncDock);
+  if (view !== 'home') stopWidgets(); // Widgets laufen nur auf der Startseite
   if (panel(state.view) && state.view !== view) call('store_hide', state.view);
   state.view = view;
   $('#nav-plugins').classList.remove('open'); // die neue Seite zeigt sich selbst, nichts wieder einblenden
@@ -2874,6 +3044,7 @@ async function show(view, refresh = false) {
   syncPluginMenu();
   $('#acc-open').classList.toggle('active', view === 'account');
   $('#view-title').textContent = view.startsWith('plugin:') ? (pluginById(view.slice(7))?.name || '') : t(TITLES[view]);
+  dlBar(...dlBarJobs);
   try {
     if (refresh) {
       $('#content').innerHTML = `<p class="loading">${esc(t(view === 'crashes' ? 'Lese Absturzberichte …' : view === 'cleanup' ? 'Suche nach aufräumbaren Ordnern …' : view === 'projects' ? 'Suche Projekte …' : view === 'fab' && state.fabTab === 'local' ? 'Lese lokale Assets …' : 'Lade von Epic … das kann beim ersten Mal eine Minute dauern.'))}</p>`;
@@ -2950,6 +3121,8 @@ async function loadPlugins() {
   renderPluginNav();
   const d = pluginById(pluginDock.id);
   if (pluginDock.id && (!d?.active || d.version !== pluginDock.version)) removeDock();
+  if (state.view === 'home') renderWidgets(); // Plugins kamen erst nach der Startseite an
+  else stopWidgets();
   return state.plugins;
 }
 
@@ -2959,7 +3132,7 @@ function renderPluginNav() {
   box.hidden = !items.length;
   // Knopf + Liste: Designs mit Menue am oberen Rand (Lumen) zeigen die Liste als Dropdown, alle anderen offen
   box.classList.toggle('single', items.length === 1);
-  box.innerHTML = `<button class="nav nav-plugins-btn" aria-haspopup="true" aria-expanded="false" aria-controls="nav-plugins-list"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label"></span><svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><div class="nav-plugins-list" id="nav-plugins-list">${items.map((p) => `<button class="nav nav-plugin" data-view="plugin:${esc(p.id)}" title="${esc(p.description || p.name)}"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label">${esc(p.name)}${p.source === 'dev' ? ' <span class="plugin-tag">DEV</span>' : ''}</span></button>`).join('')}</div>`;
+  box.innerHTML = `<button class="nav nav-plugins-btn" aria-haspopup="true" aria-expanded="false" aria-controls="nav-plugins-list"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label"></span><svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><div class="nav-plugins-list" id="nav-plugins-list">${items.map((p) => `<button class="nav nav-plugin" data-view="plugin:${esc(p.id)}" title="${esc(p.description || p.name)}"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label">${esc(p.shortName || p.name)}${p.source === 'dev' ? ' <span class="plugin-tag">DEV</span>' : ''}</span></button>`).join('')}</div>`;
   box.querySelector('.nav-plugins-btn').onclick = () => openPluginMenu(!box.classList.contains('open'));
   openPluginMenu(false);
   box.querySelectorAll('.nav-plugin').forEach((b) => {
@@ -2976,7 +3149,7 @@ function syncPluginMenu() {
   if (!btn) return;
   const p = state.view.startsWith('plugin:') ? pluginById(state.view.slice(7)) : null;
   btn.classList.toggle('active', !!p);
-  btn.querySelector('.nav-label').textContent = p ? p.name : t('Plugins');
+  btn.querySelector('.nav-label').textContent = p ? (p.shortName || p.name) : t('Plugins');
 }
 
 // Store und Plugin-Bereiche liegen als Fensterelemente UEBER der Oberflaeche - solange das Dropdown offen ist, weg damit
@@ -3021,15 +3194,19 @@ function renderPlugin(id) {
   pluginFrame.el = el;
   fitPlugin();
   if (isOfficialNative(p) && p.permissions.native.dock) ensureDock(p);
+  const hint = state.pluginHint?.id === p.id ? state.pluginHint.text : '';
+  state.pluginHint = null;
   el.addEventListener('load', () => {
-    pluginInit(el, p);
+    pluginInit(el, p, 'page', hint);
     requestAnimationFrame(() => el.classList.add('ready'));
   });
 }
 
-function pluginInit(el, p) {
+// kind: 'page' | 'dock' | 'widget' - so weiss ein Plugin, in welcher Rolle seine Seite laeuft.
+// hint: kurzer Text, den das eigene Widget beim Oeffnen der Seite mitgegeben hat (z. B. "cook")
+function pluginInit(el, p, kind = 'page', hint = '') {
   el.contentWindow?.postMessage({ siccora: 1, type: 'init', theme: pluginTheme(),
-    info: { lang: LANG, plugin: { id: p.id, name: p.name, version: p.version } } }, '*');
+    info: { lang: LANG, kind, hint, plugin: { id: p.id, name: p.name, version: p.version } } }, '*');
 }
 
 // --- Offizielle Plugins: Leiste am unteren Rand und eigener Fensterbereich (z. B. Musik) ---
@@ -3050,7 +3227,7 @@ function ensureDock(p) {
   el.referrerPolicy = 'no-referrer';
   el.allow = PLUGIN_ALLOW;
   el.title = p.name;
-  el.addEventListener('load', () => { pluginInit(el, p); el.classList.add('ready'); });
+  el.addEventListener('load', () => { pluginInit(el, p, 'dock'); el.classList.add('ready'); });
   el.src = `${state.plugins.origin}/p/${encodeURIComponent(p.id)}/${p.permissions.native.dock.split('/').map(encodeURIComponent).join('/')}`;
   box.append(el);
   document.body.append(box);
@@ -3111,17 +3288,18 @@ new MutationObserver(syncPluginArea).observe(document.body, { subtree: true, att
 // anderes Design oder andere Sprache: die Leiste wird nicht neu geladen, also Farben nachreichen
 new MutationObserver(() => setTimeout(() => {
   const p = pluginById(pluginDock.id);
-  if (p) pluginInit(pluginDock.el, p);
+  if (p) pluginInit(pluginDock.el, p, 'dock');
+  for (const f of widgetFrames.values()) { const w = pluginById(f.id); if (w) pluginInit(f.el, w, 'widget'); }
   syncDock();
 }, 400)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'lang'] });
 
 // ruft der Launcher (plugin_native) auf: Nachricht aus dem Python-Teil an die eigenen Rahmen
 function pluginEvent(id, data) {
-  for (const f of [pluginFrame, pluginDock]) if (f.id === id && f.el?.isConnected) f.el.contentWindow?.postMessage({ siccora: 1, type: 'event', data }, '*');
+  for (const f of [pluginFrame, pluginDock, ...widgetFrames.values()]) if (f.id === id && f.el?.isConnected) f.el.contentWindow?.postMessage({ siccora: 1, type: 'event', data }, '*');
 }
 
 window.addEventListener('message', async (e) => {
-  const from = [pluginFrame, pluginDock].find((f) => f.el?.isConnected && f.el.contentWindow === e.source);
+  const from = [pluginFrame, pluginDock, ...widgetFrames.values()].find((f) => f.el?.isConnected && f.el.contentWindow === e.source);
   if (!from || e.origin !== 'null') return;
   const m = e.data;
   if (!m || m.siccora !== 1 || !Number.isInteger(m.id) || typeof m.method !== 'string') return;
@@ -3132,10 +3310,27 @@ window.addEventListener('message', async (e) => {
   catch (err) { reply(false, err.message || t('Fehler')); }
 });
 
+// Ein Widget zeigt nur an: keine Dialoge (Token, Ordner, Dateien), keine Hinweise - das bleibt der Plugin-Seite
+const WIDGET_METHODS = new Set(['fetch', 'storage.get', 'storage.set', 'storage.remove', 'storage.keys', 'secret.isSet', 'native.call', 'open', 'page.show', 'widget.height']);
 async function pluginRequest(p, method, args, from) {
   if (!p || !p.active) throw new Error(t('Plugin ist nicht aktiv.'));
+  const unknown = () => new Error(t('Unbekannte Anfrage: {name}', { name: String(method).slice(0, 40) }));
+  if (from.kind === 'widget') {
+    if (!WIDGET_METHODS.has(method)) throw unknown();
+    if (method === 'widget.height') {
+      const h = Math.min(360, Math.max(40, Math.round(Number(args[0]) || 0)));
+      if (h !== from.height) { from.height = h; from.el.style.height = `${h}px`; }
+      return true;
+    }
+    if (method === 'page.show') {
+      const hint = typeof args[0] === 'string' && /^[a-z0-9:_-]{1,40}$/i.test(args[0]) ? args[0] : '';
+      state.pluginHint = { id: p.id, text: hint };
+      await show(`plugin:${p.id}`);
+      return true;
+    }
+  } else if (method === 'widget.height') throw unknown();
   if (method === 'area' || method === 'dock' || method === 'page.show') {
-    if (!isOfficialNative(p) || from !== (method === 'area' ? pluginFrame : pluginDock)) throw new Error(t('Unbekannte Anfrage: {name}', { name: method }));
+    if (!isOfficialNative(p) || from !== (method === 'area' ? pluginFrame : pluginDock)) throw unknown();
     if (method === 'area') {
       const r = args[0];
       pluginFrame.area = r && ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(r[k])) ? { x: r.x, y: r.y, w: r.w, h: r.h } : null;
@@ -3412,14 +3607,18 @@ async function confirmPluginInstall(r) {
     : t('Plugin „{name}“ installieren?', { name: m.name });
   const scan = r.scan === 'clean' ? t('Windows Defender hat nichts gefunden.')
     : t(r.tier === 'official' ? 'Windows Defender war nicht verfügbar.' : 'Windows Defender war nicht verfügbar. Die Abschottung schützt trotzdem.');
+  const newer = r.update && r.oldVersion !== m.version;
+  const news = newer && r.changes?.length ? r.changes : null;
+  // Beim Update zaehlt, was sich aendert - die allgemeine Beschreibung kennt man schon
+  const about = news ? '' : newer ? `\n${t('Für diese Version gibt es keine Beschreibung.')}` : m.description ? `\n${m.description}` : '';
   const more = r.newRights?.length ? `\n\n${t('Achtung: Diese Version möchte mehr Rechte als die bisherige.')}` : '';
   const warn = m.warnings?.length ? `\n\n${t('Die Prüfung hat Auffälligkeiten gefunden:')}\n${m.warnings.map((w) => `• ${w}`).join('\n')}` : '';
-  const ok = await askConfirm(`${head}\n\n${t('Von {author} · Version {version}', { author: m.author, version: m.version })}${m.description ? `\n${m.description}` : ''}`
+  const ok = await askConfirm(`${head}\n\n${t('Von {author} · Version {version}', { author: m.author, version: m.version })}${about}`
     + `\n\n${t(r.tier === 'official' ? 'Offizielles Plugin – von Siccora Studio signiert und unverändert. Es darf:'
       : r.review === 'siccora' ? 'Aus dem Plugin-Katalog – automatisch und von Siccora Studio geprüft. Es läuft abgeschottet und darf nur:'
         : r.review === 'auto' ? 'Aus dem Plugin-Katalog – automatisch geprüft. Es läuft abgeschottet und darf nur:'
           : 'Community-Plugin – nicht vom Siccora Launcher geprüft. Es läuft abgeschottet und darf nur:')}\n${pluginRights(m.permissions).map((x) => `• ${x}`).join('\n')}${more}${warn}\n\n${scan}`,
-  { ok: r.update ? 'Aktualisieren' : 'Installieren' });
+  { ok: r.update ? 'Jetzt aktualisieren' : 'Installieren', news });
   if (!ok) return false;
   await call('plugin_install', r.token);
   await loadPlugins();
@@ -3439,8 +3638,10 @@ async function packPlugin() {
   const check = r.warnings.length
     ? `${t('Die Prüfung hat Auffälligkeiten gefunden:')}\n${r.warnings.map((w) => `• ${w}`).join('\n')}\n${t('Wer das Plugin installiert, sieht diese Hinweise ebenfalls.')}`
     : t('Prüfung bestanden: keine Auffälligkeiten gefunden.');
+  const notes = r.changes === 'ok' ? '' : `\n\n${t(r.changes === 'invalid' ? 'Die Datei changes.json enthält Fehler. Nutzer sehen nur die fehlerfreien Hinweise.'
+    : 'In changes.json steht nichts zu Version {v}. Bei einem Update sehen Nutzer dann nicht, was neu ist.', { v: m.version })}`;
   if (!(await askConfirm(`${t('Plugin-Datei für „{name}“ erstellen?', { name: m.name })}\n\n${t('Version {version} · Rechte:', { version: m.version })}\n${pluginRights(m.permissions).map((x) => `• ${x}`).join('\n')}`
-    + `\n\n${check}${skipped}\n\n${t('Gespeichert wird: {path}', { path: r.target })}`,
+    + `\n\n${check}${notes}${skipped}\n\n${t('Gespeichert wird: {path}', { path: r.target })}`,
   { ok: r.warnings.length ? 'Trotzdem erstellen' : 'Erstellen' }))) return;
   let w;
   try { w = await call('plugin_pack_write', r.token); }
@@ -3731,6 +3932,7 @@ $('#content').addEventListener('click', async (e) => {
     else if (b.dataset.install) await startInstall(b.dataset.install);
     else if (b.dataset.update) await openPreview(b.dataset.update);
     else if (b.dataset.partner) await installViaPartner(b.dataset.partner, b.dataset.store);
+    else if (b.dataset.partnerRemove) await uninstallViaPartner(b.dataset.partnerRemove, b.dataset.title, b.dataset.store);
     else if (b.dataset.epicUpdate) await updateInEpic(b.dataset.epicUpdate, b.dataset.title, b.dataset.shared);
     else if (b.dataset.fabPlugin) await installFabPlugin(b.dataset.fabPlugin);
     else if (b.dataset.fab) await openFab(b.dataset.fab);
@@ -3908,6 +4110,7 @@ async function boot(backend) {
   api = backend;
   const settings = await call('settings');
   state.settings = settings;
+  state.widgetCfg = settings.homeWidgets;
   state.platform = settings.platform || 'windows';
   document.documentElement.dataset.platform = state.platform;
   state.themes = settings.themes;
@@ -3923,6 +4126,34 @@ async function boot(backend) {
   } else {
     checkSelfUpdate(true);  // Versionsnummer unten links auch ohne Anmeldung
   }
+}
+
+// --- Eigene Titelleiste (backend/winframe.py) ---------------------------------------------------
+if (window.siccoraFrame) {
+  const root = document.documentElement;
+  const bar = $('#winbar');
+  const cmd = (what) => window.pywebview?.api?.window_cmd?.(what);
+  root.dataset.frame = 'own';
+  bar.hidden = false;
+  bar.addEventListener('click', (e) => { const b = e.target.closest('[data-win]'); if (b) { b.blur(); cmd(b.dataset.win); } });
+  bar.querySelector('.win-top').addEventListener('mousedown', (e) => { if (e.button === 0) cmd('top'); });
+  // Menue links: laeuft bis ganz oben durch. Menue oben (z. B. Lumen): beginnt unter der Leiste
+  const layout = () => {
+    const side = document.querySelector('.side');
+    document.body.classList.toggle('nav-left', side.offsetHeight > innerHeight / 2);
+  };
+  let timer = 0;
+  const update = async () => {
+    layout();
+    const s = await window.pywebview?.api?.window_state?.();
+    if (!s?.ok) return;
+    bar.classList.toggle('is-max', s.max);
+    bar.querySelector('[data-win=max]').title = t(s.max ? 'Wiederherstellen' : 'Maximieren');
+  };
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(update, 80); });
+  window.addEventListener('pywebviewready', update);
+  new MutationObserver(() => requestAnimationFrame(layout)).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  layout();
 }
 
 window.addEventListener('pywebviewready', () => boot(window.pywebview.api));

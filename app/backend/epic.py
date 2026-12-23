@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from legendary.core import LegendaryCore
 
+from . import net_retry  # noqa: F401 - Epic-Anfragen bei kurzen Verbindungsabbruechen wiederholen
 from . import errlog
 from . import plat
 from . import debuglog, egl_v2, engine_plugin, partner

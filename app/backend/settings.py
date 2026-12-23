@@ -5,6 +5,7 @@ gespeichert wird - Unsinniges (z. B. ein nicht vorhandener Ordner) wird abgelehn
 """
 import configparser
 import os
+import re
 
 from . import bridge_guard
 from .epic import DATA_DIR, legendary_dir, read_json, write_json
@@ -46,7 +47,10 @@ DEFAULTS = {
     "menuExpanded": False,     # Design "cinematic": Menue immer ausgeklappt statt nur beim Darueberfahren
     "pluginsEnabled": False,   # Plugin-System (experimentell) - aus: es wird nichts davon geladen
     "pluginDevMode": False,    # ungepackte Plugins aus einem Ordner laden (fuer Plugin-Entwickler)
+    # Startseite, rechte Spalte: Reihenfolge und ausgeblendete Widgets ("disk", "plugin:<id>"). Updates bleibt fest oben.
+    "homeWidgets": {"order": [], "hidden": []},
 }
+RE_WIDGET = re.compile(r"^(disk|plugin:[a-z0-9][a-z0-9-]{1,40})$")
 
 
 def load():
@@ -118,6 +122,16 @@ def save(changes):
             from . import themes
             if value not in themes.ids():  # nur Designs, die als Datei im Programmordner liegen
                 return {"error": tr("Unbekanntes Design.")}
+        elif key == "homeWidgets":
+            if not isinstance(value, dict):
+                return {"error": tr("Ungültige Widget-Einstellung.")}
+            clean = {}
+            for part in ("order", "hidden"):
+                items = value.get(part) or []
+                if not isinstance(items, list) or len(items) > 60 or not all(isinstance(i, str) and RE_WIDGET.match(i) for i in items):
+                    return {"error": tr("Ungültige Widget-Einstellung.")}
+                clean[part] = list(dict.fromkeys(items))
+            value = clean
         elif key in ("gameRunner", "toolRunner"):
             from . import proton
             if value is not None and proton.get(value) is None:  # nur, was der Launcher selbst gefunden hat

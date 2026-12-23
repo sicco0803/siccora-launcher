@@ -96,6 +96,13 @@ def _tags(value):
     return [t for t in value if isinstance(t, str)] if isinstance(value, list) else []
 
 
+def unfinished(row):
+    """Hat der Epic Launcher in dieser Zeile ein Update angefangen und nicht beendet?
+    ("complete": false allein sagt das nicht - steht auch bei heilen, frisch uebernommenen Eintraegen.)"""
+    pending = _text(row.get("pendingVersion"))
+    return bool(not row.get("complete", True) and pending and pending != _text(row.get("version")))
+
+
 def items(root=None):
     """{appName: Eintrag in der Form der alten .item-Dateien} - nur was wirklich installiert ist.
 
@@ -126,7 +133,7 @@ def items(root=None):
             "MainGameAppName": _text(parent.get("artifactId")) or app,
             # angefangenes Update: die Dateien koennen gemischt sein -> vor dem naechsten Auftrag pruefen.
             # "complete": false allein sagt das nicht (steht auch bei heilen, frisch uebernommenen Eintraegen).
-            "bNeedsValidation": bool(not row.get("complete", True) and pending and pending != version),
+            "bNeedsValidation": unfinished(row),
             "_changed": _when(row.get("writtenAt")), "_installed": os.path.getmtime(manifest),
         }
     return found
@@ -205,6 +212,10 @@ def needs_report(app_name, version, install_path, tags, manifest, root=None):
     row = entry(app_name, install_path, root)
     if not row or not os.path.isfile(manifest):
         return False
+    if unfinished(row) and row.get("version") != version:
+        # Epic hat ein Update angefangen und nicht beendet, wir sind fertig: immer melden,
+        # egal wann er zuletzt geschrieben hat - sonst bliebe sein halbes Update stehen
+        return True
     theirs = os.path.join(install_path, ".egstore", f"{row['installationId']}.manifest")
     if os.path.isfile(theirs) and os.path.getmtime(theirs) > os.path.getmtime(manifest):
         return False
@@ -229,8 +240,10 @@ def report(app_name, version, install_path, tags, manifest, executable, command,
         return "unbekanntes Format der Liste"
     if row not in lines or set(row) - KNOWN or row.get("platform") != "Windows":
         return "unbekannte Angaben im Eintrag"
-    if row.get("pendingVersion") not in (None, row.get("version"), version):
-        return "im Epic Launcher ist ein anderes Update angefangen"
+    # Ein im Epic Launcher angefangenes Update (pendingVersion) wird hier bewusst beendet: unsere Dateien sind
+    # geprueft und vollstaendig, also gilt unser Stand. Frueher wurde abgelehnt, wenn Epic auf eine andere
+    # Version wollte - dann blieb sein "halbes Update" ewig stehen. Ist Epics Version neuer, bietet er sie
+    # danach einfach wieder als Update an.
     new_tags = [""] + sorted({t for t in tags if t}) if tags else _tags(row.get("tags"))
     if "componentSelection" in row and set(new_tags) != set(_tags(row.get("tags"))):
         return "Auswahl der Optionen laesst sich nicht uebertragen"

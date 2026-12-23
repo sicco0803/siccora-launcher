@@ -39,6 +39,8 @@ EN = {
 
     "Bereite Prüfung vor …": "Preparing verification …",
     "Prüfe Dateien …": "Verifying files …",
+    "Entferne Dateien, die es in der neuen Version nicht mehr gibt …": "Removing files that no longer exist in the new version …",
+    "Der Epic Launcher hat ein Update angefangen und nicht beendet – prüfe einmal alle Dateien und aktualisiere dann …": "The Epic Launcher started an update and did not finish it – checking all files once, then updating …",
     "Prüfung fertig – alles in Ordnung.": "Verification done – everything is fine.",
     "Prüfung fertig – lade defekte und fehlende Dateien neu …": "Verification done – re-downloading damaged and missing files …",
     "Lädt defekte und fehlende Dateien neu …": "Re-downloading damaged and missing files …",
@@ -146,6 +148,8 @@ EN = {
     "Unbekannte Sprache.": "Unknown language.",
     "Ordner existiert nicht oder ist ein Netzwerkpfad.": "Folder does not exist or is a network path.",
     "Ungültige Anzahl Verbindungen.": "Invalid number of connections.",
+    "Ungültige Widget-Einstellung.": "Invalid widget setting.",
+    "Das Widget „{name}“ fehlt im Plugin.": "The widget “{name}” is missing from the plugin.",
     "Das ist der Vault-Cache des Epic Launchers – bitte einen eigenen Ordner wählen.":
         "This is the Epic Launcher's vault cache – please choose a separate folder.",
     "Siccora Launcher öffnen": "Open Siccora Launcher",

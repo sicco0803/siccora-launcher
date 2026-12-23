@@ -6,6 +6,7 @@ Anmeldecode; sie darf nie ins Protokoll) - und lesen in der Registry nach, ob es
 """
 import json
 import os
+import re
 
 from . import plat
 
@@ -58,6 +59,27 @@ def available(store):
             return bool(winreg.QueryValueEx(key, "")[0])
     except OSError:
         return False
+
+
+def uninstall(info):
+    """Deinstallieren im anderen Launcher - nur oeffnen, entfernt wird dort. -> None oder Fehlerschluessel wie open_game."""
+    store = STORES.get(info.get("id"))
+    if not store or not plat.WINDOWS:
+        return "UNKNOWN"
+    if store["scheme"] == "uplay":  # dieselbe Adresse traegt Ubisoft Connect selbst in Windows ein (UninstallString)
+        number = re.search(r"\\Ubisoft\\+Launcher\\+Installs\\+(\d{1,10})\\*$", info.get("regPath") or "", re.I)
+        if not number:
+            return "UNKNOWN"
+        uri = f"uplay://uninstall/{number[1]}"
+    else:  # die EA app kennt keine Adresse fuer ein einzelnes Spiel - ihre Bibliothek oeffnen
+        uri = "origin2://library/open"
+    if not available({"scheme": uri.split(":")[0]}):
+        return "MISSING"
+    try:
+        os.startfile(uri)
+    except OSError:
+        return "FAILED"
+    return None
 
 
 def open_game(app, info):

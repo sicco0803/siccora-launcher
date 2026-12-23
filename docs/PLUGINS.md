@@ -169,6 +169,7 @@ In developer mode your plugin has exactly the same limits as later for users. Wh
 ### Create the plugin file
 
 1. Raise `version` in `plugin.json` (`1.0.0` → `1.0.1`). The catalog only accepts higher numbers.
+   For an update, write what is new into `changes.json` ([this is what the file looks like](#changes-json)).
 2. **Settings → Plugins → Create plugin file …** → pick your folder.
 3. The launcher checks everything and shows errors, warnings and permissions. Errors have to be fixed.
 4. `<id>-<version>.scplugin` is now next to your folder.
@@ -244,11 +245,13 @@ confirm".
 |---|---|---|
 | `id` | yes | 3–41 characters: `a-z`, `0-9`, `-`. Must stay the same across versions. |
 | `name`, `author` | yes | max. 60 characters |
+| `shortName` | no | short name for the menu, max. 24 characters (launcher 1.3.2 or newer); your page keeps the full `name` |
 | `version` | yes | `1.2.3` |
 | `description` | no | max. 300 characters |
 | `homepage` | no | must be `https://` |
 | `entry` | no | start page, default `index.html` |
 | `icon` | no | `.png`, `.svg`, `.webp`, `.jpg` |
+| `widget` | no | small page for the launcher's home page, see [Widgets](#widgets) (launcher 1.3.2 or newer) |
 | `minLauncher` | no | oldest launcher version your plugin works with |
 | `permissions` | no | see below – ask only for what you need |
 | `i18n` | no | translated texts, see below |
@@ -432,6 +435,30 @@ Optional flags for game textures (all off by default):
 16-bit colour is kept for PNG → PNG, 16-bit greyscale for PNG and TIFF. Otherwise the result has 8 bits –
 compare `bits` with `sourceBits`.
 
+## Widgets
+
+A plugin can bring a small widget for the right column of the launcher's home page – for example a status at a glance.
+Add a second HTML page and name it in `plugin.json`:
+
+```json
+"widget": "widget.html",
+"minLauncher": "1.3.2"
+```
+
+The widget runs in the same sandbox with the same permissions as your plugin page and shares its `storage`.
+The launcher draws the box and its title (your plugin's name), the user switches widgets on or off and orders them
+with "Customize widgets". Keep it small and read-only:
+
+```js
+const info = await siccora.ready();        // info.kind is "widget" here, "page" on your plugin page
+siccora.widget.autoHeight();               // the box follows your content (40–360 px)
+// or: siccora.widget.height(120);
+document.body.onclick = () => siccora.showPage('status');   // opens your page; it gets info.hint === "status"
+```
+
+In a widget, `fetch`, `storage`, `secret.isSet` and `open` work. Dialogs (`secret.request`, `folder`, `files`) and
+`notify` belong to your plugin page. Widgets only run while the home page is open.
+
 ## Look and language
 
 The launcher adds its base stylesheet before yours, so plugins look at home without extra work:
@@ -472,6 +499,28 @@ In developer mode: **Settings → Plugins → Create plugin file …** → pick 
    user's launcher would install it.
 
 Without the launcher (e.g. in a build script): `python packaging/pack_plugin.py path\to\my-plugin` does the same.
+
+### changes.json
+
+Put a file named `changes.json` next to `plugin.json`. On an update the launcher uses it to show "What's new" before the user agrees.
+
+```json
+{
+  "1.1.0": {
+    "en": ["Shows the player list", "Fixed: the counter started at 1"],
+    "de": ["Zeigt die Spielerliste", "Behoben: Der Zähler begann bei 1"]
+  },
+  "1.0.1": ["Fixed: the page stayed empty without internet"]
+}
+```
+
+- One list per version with at most 12 items of up to 240 characters each, plain text without links or HTML.
+- Languages: `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`. If the user's language is missing, they see English. A list without a
+  language counts as English.
+- Keep the older versions in the file. Users who skipped a version see every change since their own, up to five versions.
+- The file is optional. Without it the dialog says that there is no description for this version. Errors in it never block an update;
+  the launcher points them out when you create the plugin file.
+- Launchers up to 1.3.1 don't show the notes yet, but install the update as usual.
 
 ### Plugin catalog ("Discover")
 

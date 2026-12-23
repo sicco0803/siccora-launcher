@@ -100,7 +100,7 @@ def validate_manifest(m, launcher_version=None, official=False):
     if not isinstance(m, dict):
         raise PluginError(tr("plugin.json ist kein gültiges Objekt."))
     known = {"id", "name", "version", "author", "description", "minLauncher", "entry", "icon", "permissions",
-             "homepage", "i18n"}
+             "homepage", "i18n", "widget", "shortName"}
     extra = set(m) - known
     if extra:
         raise PluginError(tr("plugin.json enthält unbekannte Felder: {list}", list=", ".join(sorted(extra))))
@@ -110,15 +110,17 @@ def validate_manifest(m, launcher_version=None, official=False):
     version = m.get("version")
     if not isinstance(version, str) or not _VERSION.match(version):
         raise PluginError(tr("plugin.json: „version“ muss so aussehen: 1.0.0"))
-    out = {"id": pid, "version": version, "name": _text(m, "name", 60), "author": _text(m, "author", 60),
+    # shortName: kurzer Name fuers Menue (z. B. "CF Author"); die Plugin-Seite zeigt weiter den vollen Namen
+    out = {"id": pid, "version": version, "name": _text(m, "name", 60), "shortName": _text(m, "shortName", 24, required=False), "author": _text(m, "author", 60),
            "description": _text(m, "description", 300, required=False),
-           "homepage": "", "entry": "index.html", "icon": "", "minLauncher": ""}
+           "homepage": "", "entry": "index.html", "icon": "", "minLauncher": "", "widget": ""}
     home = m.get("homepage")
     if home is not None:
         if not isinstance(home, str) or not home.startswith("https://") or len(home) > 200:
             raise PluginError(tr("plugin.json: „homepage“ muss eine https-Adresse sein."))
         out["homepage"] = home
-    for key, exts in (("entry", (".html", ".htm")), ("icon", (".png", ".svg", ".webp", ".jpg", ".jpeg"))):
+    # widget: kleine Seite fuer die rechte Spalte der Startseite (gleiche Sandbox und Rechte wie die Plugin-Seite)
+    for key, exts in (("entry", (".html", ".htm")), ("icon", (".png", ".svg", ".webp", ".jpg", ".jpeg")), ("widget", (".html", ".htm"))):
         if m.get(key) is not None:
             rel = _clean_rel(m[key])
             if not rel or not rel.lower().endswith(exts):
@@ -421,6 +423,8 @@ def _check_folder(base, launcher_version, dev=False):
         raise PluginError(tr("Die Startseite „{name}“ fehlt im Plugin.", name=m["entry"]))
     if m["icon"] and m["icon"] not in files:
         m["icon"] = ""
+    if m["widget"] and m["widget"] not in files:
+        raise PluginError(tr("Das Widget „{name}“ fehlt im Plugin.", name=m["widget"]))
     native = m["permissions"].get("native")
     if native and native["module"] not in files:
         raise PluginError(tr("Der Programmteil „{name}“ fehlt im Plugin.", name=native["module"]))
@@ -529,7 +533,8 @@ def pack_prepare(folder, launcher_version):
         raise
     name = f"{m['id']}-{m['version']}{EXT}"
     _pending_pack[token] = {"dir": dest, "target": os.path.join(os.path.dirname(folder), name)}
-    return {"token": token, "manifest": m, "warnings": m["warnings"], "skipped": sorted(skipped)[:20],
+    from . import plugin_changes
+    return {"token": token, "manifest": m, "changes": plugin_changes.state(dest, m["version"]), "warnings": m["warnings"], "skipped": sorted(skipped)[:20],
             "skippedCount": len(skipped), "target": os.path.join(os.path.dirname(folder), name)}
 
 
@@ -582,7 +587,9 @@ def inspect(package, launcher_version):
         shutil.rmtree(dest, ignore_errors=True)
         raise
     old = _registry()["plugins"].get(m["id"])
+    from . import plugin_changes
     return {"token": token, "manifest": m, "tier": m["tier"], "scan": scan,
+            "changes": plugin_changes.between(dest, old["version"], m["version"]) if old else [],
             "update": bool(old), "oldVersion": old["version"] if old else None,
             "newRights": _new_rights(old["permissions"], m["permissions"]) if old else None}
 
@@ -672,7 +679,7 @@ def install(token, launcher_version):
         reg["plugins"][m["id"]] = {
             "name": m["name"], "version": m["version"], "author": m["author"], "description": m["description"],
             "homepage": m["homepage"], "entry": m["entry"], "icon": m["icon"], "permissions": m["permissions"],
-            "i18n": m["i18n"], "source": "package", "tier": m["tier"], "review": review, "enabled": prev.get("enabled", True) if prev else True,
+            "widget": m["widget"], "shortName": m["shortName"], "i18n": m["i18n"], "source": "package", "tier": m["tier"], "review": review, "enabled": prev.get("enabled", True) if prev else True,
             "hash": _hash_dir(dest), "installed": int(time.time())}
         _save_registry(reg)
     return m
@@ -692,7 +699,7 @@ def add_dev(folder, launcher_version):
         reg["plugins"][m["id"]] = {
             "name": m["name"], "version": m["version"], "author": m["author"], "description": m["description"],
             "homepage": m["homepage"], "entry": m["entry"], "icon": m["icon"], "permissions": m["permissions"],
-            "i18n": m["i18n"], "source": "dev", "tier": "dev", "devPath": folder, "enabled": True, "installed": int(time.time())}
+            "widget": m["widget"], "shortName": m["shortName"], "i18n": m["i18n"], "source": "dev", "tier": "dev", "devPath": folder, "enabled": True, "installed": int(time.time())}
         _save_registry(reg)
     return m
 
@@ -747,10 +754,10 @@ def listing(dev_mode, launcher_version):
                     m = _check_folder(e["devPath"], launcher_version, dev=True)
                     if m["id"] != pid:
                         raise PluginError(tr("Die ID im Entwicklungsordner hat sich geändert."))
-                    if any(m[k] != e.get(k) for k in ("permissions", "entry", "i18n")):
+                    if any(m[k] != e.get(k) for k in ("permissions", "entry", "i18n", "widget", "shortName")):
                         _drop_stale_secrets(pid, e, m)
                         e.update({k: m[k] for k in ("name", "version", "author", "description", "entry", "icon",
-                                                    "permissions", "homepage", "i18n")})
+                                                    "permissions", "homepage", "i18n", "widget", "shortName")})
                         changed = True
                 except (PluginError, OSError) as err:
                     status = "invalid"
@@ -777,7 +784,7 @@ def listing(dev_mode, launcher_version):
                 e["problem"] = reason
         shown = localized(e)
         out.append({"id": pid, **{k: shown.get(k) for k in ("name", "version", "author", "description", "homepage",
-                                                         "entry", "icon", "permissions", "source", "tier", "enabled",
+                                                         "entry", "icon", "widget", "shortName", "permissions", "source", "tier", "enabled",
                                                          "problem", "review")},
                     "status": status, "active": bool(e.get("enabled")) and status == "ok",
                     "secretsSet": sorted(_load_secrets(pid))})

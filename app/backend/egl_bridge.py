@@ -4,6 +4,7 @@
   egl_bridge.py export <appName>          - Legendary-Stand an den Epic Launcher zurueckmelden
   egl_bridge.py settags <appName> <a,b>   - gewaehlte Komponenten setzen (nur Verwaltungsdaten)
   egl_bridge.py prune <appName> <a,b>     - Dateien der abgewaehlten Komponenten a,b loeschen
+  egl_bridge.py dropped <appName> <alt>   - nach Update im Pruef-Modus: nur in Version <alt> vorhandene Dateien loeschen
   egl_bridge.py adopt <appName> <Ordner>  - vorhandene Installation uebernehmen (z. B. aus Heroic)
   egl_bridge.py verify <appName> [<alteVersion>]
                                           - Nachkontrolle wie beim Epic Launcher: Dateien gegen Epics
@@ -311,10 +312,36 @@ def prune(core, app, removed):
     if not removed:
         print("Nichts zu entfernen")
         return
-    root = os.path.abspath(igame.install_path)
     manifest = core.load_manifest(core.get_installed_manifest(app)[0])
     targets = [fm for fm in manifest.file_manifest_list.elements
                if fm.install_tags and removed & set(fm.install_tags) and not selected & set(fm.install_tags)]
+    _delete(os.path.abspath(igame.install_path), targets)
+
+
+def dropped(core, app, old_version):
+    """Nach einem Update im Pruef-Modus: Dateien loeschen, die es nur in der alten Version gab.
+
+    Ein normales Update macht das selbst. Hat der Epic Launcher aber ein Update angefangen und nicht beendet,
+    prueft Legendary erst alles und aktualisiert dann im Reparatur-Modus - der loescht weggefallene Dateien
+    nicht. Geloescht wird genau, was in Epics alter Dateiliste stand und in der neuen fehlt; eigene Dateien
+    (in keiner der beiden Listen) bleiben immer stehen.
+    """
+    igame = core.get_installed_game(app)
+    if not old_version or old_version == igame.version:
+        print("PRUNED 0 0 (keine alte Version)")
+        return
+    old_data = core.lgd.load_manifest(app, old_version, igame.platform)
+    new_data, _ = core.get_installed_manifest(app)
+    if not old_data or not new_data:
+        print("PRUNED 0 0 (Dateiliste fehlt)")
+        return
+    keep = {fm.filename.lower() for fm in core.load_manifest(new_data).file_manifest_list.elements}
+    targets = [fm for fm in core.load_manifest(old_data).file_manifest_list.elements if fm.filename.lower() not in keep]
+    _delete(os.path.abspath(igame.install_path), targets)
+
+
+def _delete(root, targets):
+    """Dateien aus einer Dateiliste loeschen - nur innerhalb von root - und leer gewordene Ordner entfernen."""
     done = size = 0
     dirs = set()
     for i, fm in enumerate(targets, 1):
@@ -427,6 +454,11 @@ def main():
             print(f"ERROR: {app} ist nicht installiert")
             return 1
         return verify(core, app, sys.argv[3] if len(sys.argv) > 3 else None)
+    elif action == "dropped":
+        if not core.is_installed(app):
+            print(f"ERROR: {app} ist nicht installiert")
+            return 1
+        dropped(core, app, sys.argv[3] if len(sys.argv) > 3 else None)
     elif action in ("settags", "prune"):
         if not core.is_installed(app):
             print(f"ERROR: {app} ist nicht uebernommen")
