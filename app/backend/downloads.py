@@ -415,7 +415,7 @@ class Downloads:
                 # --repair-and-update: Hat der Epic Launcher ein Update angefangen und nicht beendet, schaltet
                 # Legendary selbst auf "erst alles pruefen" um - ohne diesen Schalter reparierte es dann nur auf die
                 # ALTE Version und aktualisierte nicht (Tester 20.12.2026: Pruefen bei jedem Update-Klick).
-                # So wird gegen die NEUE Version geprueft und in einem Durchgang aktualisiert. Ohne Merker wirkungslos.
+                # Geprueft wird gegen die INSTALLIERTE Version, danach direkt aktualisiert (dazu lgd_run._analyse_with_resume).
                 args += ["--update-only", "--repair-and-update"]
             if job["action"] == "repair":
                 args.append("--repair")

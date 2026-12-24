@@ -16,6 +16,7 @@ import logging
 import multiprocessing
 import os
 import posixpath
+import shutil
 import stat
 import sys
 import threading
@@ -174,6 +175,75 @@ def _grouped_order(manifest, old_manifest=None, install_tags=None, spread=2000):
     return order + [fm for fm in byname if fm.filename not in key]  # Rest ueberspringt Legendary ohnehin
 
 
+def _analyse_with_resume(self, *args, **kwargs):
+    """Merkliste fertiger Dateien (.repair nach einer Pruefung, .resume nach einem Abbruch) aus einer aelteren Version.
+
+    Steht darin eine Datei, die es in der neuen Version nicht mehr gibt, verwirft Legendary die GANZE Liste und laedt alles neu
+    (Tester 24.12.2026: ARK DevKit wollte 813 GiB). Darum bekommt es nur die Eintraege, die es noch gibt. Bei einem Update nach
+    einer Pruefung kennt Legendary ausserdem die alte Version nicht: Es laesst entfallene Dateien liegen und verlangt Platz,
+    als waeren die Dateien nicht da, die es ueberschreibt."""
+    manifest = kwargs.get("manifest", args[0] if args else None)
+    has_old = kwargs.get("old_manifest", args[1] if len(args) > 1 else None) is not None
+    path = self.resume_file
+    if not (kwargs.get("resume", True) and path and os.path.isfile(path)):
+        return _orig_run_analysis(self, *args, **kwargs)
+    with open(path, encoding="utf-8") as f:
+        lines = [line for line in f.read().split("\n") if line.strip()]
+    names = {fm.filename for fm in manifest.file_manifest_list.elements}
+    gone = {n for n in (line.strip().partition(":")[2] for line in lines) if n not in names}
+    if gone:
+        print(f"[Siccora] {len(gone)} Dateien der Merkliste gibt es in der neuen Version nicht mehr", flush=True)
+        self.resume_file = path + ".tmp"  # nur zum Lesen, die echte Liste bleibt (und waechst beim Laden weiter)
+        with open(self.resume_file, "w", encoding="utf-8") as f:
+            f.write("\n".join(line for line in lines if line.strip().partition(":")[2] not in gone))
+    try:
+        result = _orig_run_analysis(self, *args, **kwargs)
+    finally:
+        if gone:
+            os.remove(self.resume_file)
+            self.resume_file = path
+    if has_old:
+        return result  # Update mit bekannter alter Version: Entfallenes und Platz stimmen schon
+    # Gross-/Kleinschreibung: Unter Windows waere eine nur umbenannte Datei dieselbe
+    lower = {n.lower() for n in names} if gone else ()
+    old = [n for n in sorted(gone) if n and not unsafe_name(n) and n.lower() not in lower and os.path.isfile(os.path.join(self.dl_dir, n))]
+    if old:
+        print(f"[Siccora] {len(old)} entfallene Dateien werden entfernt", flush=True)
+        self.tasks.extend(FileTask(n, flags=TaskFlags.DELETE_FILE) for n in old)
+    if result.disk_space_delta > shutil.disk_usage(self.dl_dir if os.path.isdir(self.dl_dir) else os.path.dirname(self.dl_dir)).free:
+        result.disk_space_delta = min(result.disk_space_delta, _space_when_overwriting(self.tasks, manifest, self.dl_dir))
+    return result
+
+
+def _space_when_overwriting(tasks, manifest, folder):
+    """Hoechster Platzbedarf, wenn vorhandene Dateien vor dem Schreiben geleert werden (so arbeitet Legendary ohne alte Version)."""
+    sizes, used, peak = {fm.filename: fm.file_size for fm in manifest.file_manifest_list.elements}, 0, 0
+    for task in tasks:
+        if isinstance(task, FileTask) and task.flags & TaskFlags.OPEN_FILE:
+            try:
+                used -= os.path.getsize(os.path.join(folder, task.filename))
+            except OSError:
+                pass  # noch nicht da
+            used += sizes[task.filename]
+            peak = max(peak, used)
+    return peak
+
+
+def _keep_renamed(tasks, manifest):
+    """Aendert sich an einem Namen nur die Gross-/Kleinschreibung, ist es unter Windows dieselbe Datei - Legendary schreibt sie
+    neu und loescht sie danach als "entfallen"."""
+    def deletes(t):
+        return isinstance(t, FileTask) and t.flags & TaskFlags.DELETE_FILE and not t.flags & (TaskFlags.RENAME_FILE | TaskFlags.SILENT)
+    if not any(deletes(t) for t in tasks):
+        return
+    names = {fm.filename.lower() for fm in manifest.file_manifest_list.elements}
+    keep = [t for t in tasks if not (deletes(t) and t.filename.lower() in names)]
+    if len(keep) < len(tasks):
+        print(f"[Siccora] {len(tasks) - len(keep)} nur umbenannte Dateien bleiben", flush=True)
+        tasks.clear()
+        tasks.extend(keep)
+
+
 def _run_analysis_without_tag_deletes(self, *args, **kwargs):
     # Zweiter Loeschweg: Bei jeder Installation/jedem Update mit Komponenten-Auswahl
     # haengt Legendary still Loeschauftraege fuer alle Dateien ausserhalb der Auswahl an
@@ -198,11 +268,11 @@ def _run_analysis_without_tag_deletes(self, *args, **kwargs):
             return builtins.sorted(iterable, *a, **kw)
         dl_manager.sorted = _sorted
         try:
-            result = _orig_run_analysis(self, *args, **kwargs)
+            result = _analyse_with_resume(self, *args, **kwargs)
         finally:
             del dl_manager.sorted
     else:
-        result = _orig_run_analysis(self, *args, **kwargs)
+        result = _analyse_with_resume(self, *args, **kwargs)
     if os.environ.get("SICCORA_ALLOW_TAG_DELETE") != "1":
         keep = [t for t in self.tasks if not (isinstance(t, FileTask) and (t.flags & _SILENT_DELETE) == _SILENT_DELETE)]
         dropped = len(self.tasks) - len(keep)
@@ -210,6 +280,8 @@ def _run_analysis_without_tag_deletes(self, *args, **kwargs):
             self.tasks.clear()
             self.tasks.extend(keep)
             print(f"[Siccora] {dropped} Loeschauftraege fuer nicht gewaehlte Komponenten verworfen")
+    if os.name == "nt":
+        _keep_renamed(self.tasks, kwargs.get("manifest", args[0] if args else None))
     # fuer die Abschlusszeile im Launcher: wie viele Dateien dieser Lauf schreibt
     written = sum(1 for t in self.tasks if isinstance(t, FileTask)
                   and t.flags & (TaskFlags.OPEN_FILE | TaskFlags.CREATE_EMPTY_FILE))
