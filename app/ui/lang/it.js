@@ -679,6 +679,7 @@ I18N.it = {
   "Komponenten konnten nicht geladen werden – es wird alles installiert.": "Impossibile caricare i componenti: verrà installato tutto.",
   "Optionale Komponenten": "Componenti opzionali",
   "Grundpaket": "Pacchetto base",
+  "wird benötigt": "necessario",
   "Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.": "Più connessioni dei GB di memoria ({ram} GB): con download molto grandi la memoria può scarseggiare.",
   "Verschieben": "Sposta",
   "Verschiebe …": "Spostamento …",

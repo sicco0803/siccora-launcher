@@ -1021,7 +1021,7 @@ def _note_leftover(job):
     if not path or not os.path.isdir(path):
         return False
     left = _scan_leftover(path)
-    if not left["files"]:
+    if not left["files"] and not left["links"]:  # os.walk ginge hier sonst durch die Verknuepfung hindurch
         for root, _, _ in os.walk(path, topdown=False):  # nur leere Ordner; rmdir scheitert an allem anderen
             try:
                 os.rmdir(root)

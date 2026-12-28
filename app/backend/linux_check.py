@@ -58,6 +58,18 @@ TEXTS = {
            "Op dit systeem ontbreekt: {missing}.",
            "Installeer het in een terminal met deze opdracht en start de launcher daarna opnieuw:",
            "Installeer het met het pakketbeheer van je systeem en start de launcher daarna opnieuw."),
+    "zh": ("Siccora Launcher 无法启动",
+           "此系统缺少：{missing}。",
+           "请在终端中使用以下命令安装，然后重新启动启动器：",
+           "请通过系统的软件包管理器安装，然后重新启动启动器。"),
+    "ja": ("Siccora Launcherを起動できません",
+           "このシステムに不足しているもの：{missing}",
+           "ターミナルで次のコマンドを実行してインストールし、ランチャーを再起動してください：",
+           "システムのパッケージマネージャーでインストールし、ランチャーを再起動してください。"),
+    "ko": ("Siccora Launcher를 시작할 수 없습니다",
+           "이 시스템에 없는 항목: {missing}",
+           "터미널에서 다음 명령으로 설치한 다음 런처를 다시 시작하세요:",
+           "시스템의 패키지 관리자로 설치한 다음 런처를 다시 시작하세요."),
 }
 
 
@@ -79,6 +91,11 @@ BROKEN = {
           "para um sistema mais recente. Informe o problema com esta linha:",
     "nl": "Dit launcherbestand past niet bij je systeem. Je hoeft niets te installeren, het bestand is gemaakt voor een nieuwer "
           "systeem. Meld het probleem met deze regel:",
+    "zh": "此启动器文件与你的系统不兼容。你无需安装任何内容，该文件是为更新的系统构建的。请附上以下这行内容报告问题：",
+    "ja": "このランチャーのファイルはお使いのシステムに対応していません。何もインストールする必要はありません。このファイルは、より新しいシステム向けに"
+          "作成されています。次の行を添えて問題を報告してください：",
+    "ko": "이 런처 파일은 사용 중인 시스템과 맞지 않습니다. 아무것도 설치할 필요가 없습니다. 이 파일은 더 새로운 시스템용으로 만들어졌습니다. 다음 줄과 함께 "
+          "문제를 신고해 주세요:",
 }
 # libgirepository-1.0 liegt im Paket; wird etwas anderes verlangt, wurde mit falschen Versionen gebaut
 BROKEN_SIGNS = ("GLIBC_", "GLIBCXX_", "undefined symbol", "libgirepository-2.0")

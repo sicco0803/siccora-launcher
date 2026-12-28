@@ -16,11 +16,15 @@ import logging
 import multiprocessing
 import os
 import posixpath
+import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import threading
 import time
+import types
+from concurrent.futures import ThreadPoolExecutor
 
 import legendary.core as lcore
 from legendary.downloader.mp import manager as dl_manager
@@ -31,11 +35,12 @@ from legendary.models.game import Game, Sidecar
 from legendary.models.manifest import ManifestComparison
 
 try:  # im Paket als backend-Modul, in der Entwicklung als Skript
-    from . import fabdl, net_retry, rust_core  # noqa: F401 - net_retry: Epic-Anfragen wiederholen
+    from . import fabdl, net_retry, rust_core, winargs  # noqa: F401 - net_retry: Epic-Anfragen wiederholen
 except ImportError:
     import fabdl
     import net_retry  # noqa: F401
     import rust_core
+    import winargs
 
 
 def refresh_single(core, app_name, platform="Windows"):
@@ -175,6 +180,43 @@ def _grouped_order(manifest, old_manifest=None, install_tags=None, spread=2000):
     return order + [fm for fm in byname if fm.filename not in key]  # Rest ueberspringt Legendary ohnehin
 
 
+def _missing_files(folder, names):
+    """Welche dieser Dateien fehlen (ganze Pfade)? Schaut je Ordner einmal nach statt je Datei.
+
+    Gemessen am ARK DevKit Beta (1,8 Mio. Dateien, 27.12.2026): einzeln 2,5 Minuten vor jedem Update."""
+    groups = {}
+    for name in names:
+        groups.setdefault(os.path.dirname(name), []).append(name)
+
+    def look(item):
+        sub, files = item
+        paths = [os.path.join(folder, name) for name in files]
+        try:
+            with os.scandir(os.path.join(folder, sub)) as entries:
+                there = {e.name for e in entries if not e.is_symlink()}
+        except (FileNotFoundError, NotADirectoryError):
+            return paths
+        except OSError:
+            there = ()
+        # nicht gesehen (andere Schreibweise, Verknuepfung, Ordner nicht lesbar): einzeln nachfragen wie Legendary
+        return [p for name, p in zip(files, paths) if os.path.basename(name) not in there and not os.path.exists(p)]
+
+    with ThreadPoolExecutor(4) as pool:
+        return {p for found in pool.map(look, groups.items()) for p in found}
+
+
+def _analyse(self, names, *args, **kwargs):
+    """Legendary fragt fuer jede dieser Dateien einzeln, ob sie noch da ist. Nur diese Antworten kommen hier aus
+    _missing_files, alles andere rechnet Legendary selbst."""
+    missing = _missing_files(self.dl_dir, names)
+    path = types.SimpleNamespace(**{**vars(os.path), "exists": lambda p: os.path.exists(p) if p == self.resume_file else p not in missing})
+    dl_manager.os = types.SimpleNamespace(**{**vars(os), "path": path})
+    try:
+        return _orig_run_analysis(self, *args, **kwargs)
+    finally:
+        dl_manager.os = os
+
+
 def _analyse_with_resume(self, *args, **kwargs):
     """Merkliste fertiger Dateien (.repair nach einer Pruefung, .resume nach einem Abbruch) aus einer aelteren Version.
 
@@ -186,7 +228,9 @@ def _analyse_with_resume(self, *args, **kwargs):
     has_old = kwargs.get("old_manifest", args[1] if len(args) > 1 else None) is not None
     path = self.resume_file
     if not (kwargs.get("resume", True) and path and os.path.isfile(path)):
-        return _orig_run_analysis(self, *args, **kwargs)
+        # Neuinstallation: Legendary fragt nach keiner Datei
+        names = [fm.filename for fm in manifest.file_manifest_list.elements] if has_old and kwargs.get("resume", True) else []
+        return _analyse(self, names, *args, **kwargs)
     with open(path, encoding="utf-8") as f:
         lines = [line for line in f.read().split("\n") if line.strip()]
     names = {fm.filename for fm in manifest.file_manifest_list.elements}
@@ -197,7 +241,8 @@ def _analyse_with_resume(self, *args, **kwargs):
         with open(self.resume_file, "w", encoding="utf-8") as f:
             f.write("\n".join(line for line in lines if line.strip().partition(":")[2] not in gone))
     try:
-        result = _orig_run_analysis(self, *args, **kwargs)
+        listed = [line.strip().partition(":")[2] for line in lines]
+        result = _analyse(self, [n for n in listed if n not in gone], *args, **kwargs)
     finally:
         if gone:
             os.remove(self.resume_file)
@@ -332,7 +377,7 @@ def _plan_with_core(dlm, manifest, old_manifest=None, file_install_tag=None, res
     print(f"SICCORA_FILES {plan['total'] - plan['files']}", flush=True)
     # Bei 0 traegt Legendary nur die Version ein, ohne etwas zu tun. Das stimmt nur, wenn wirklich nichts zu tun ist
     # (zu schreiben kann auch etwas sein, das ganz aus vorhandenen Dateien entsteht, zu loeschen immer bei neuer Version).
-    idle = plan["total"] == plan["files"] and (dlm.resume_file.endswith(".repair") or old == new)
+    idle = plan["total"] == plan["files"] and not plan.get("gone") and (dlm.resume_file.endswith(".repair") or old == new)
     size = 0 if idle else max(plan["download"], 1)
     dlm.core = core
     changes = ManifestComparison()  # Legendary schaut nur bei neuen Installationen hinein (Ubisoft-Installer)
@@ -616,6 +661,75 @@ import legendary.cli as lcli  # noqa: E402
 _validate_files = lcli.validate_files
 lcli.validate_files = _validate_without_cache
 
+
+
+# --- Spiele starten: ohne Eingabeaufforderung, Startparameter unveraendert
+class _Raw(str):
+    """Fertige Windows-Befehlszeile, wird genau so weitergegeben"""
+
+
+def _split(line, comments=False, posix=True):
+    """Legendary zerlegt Epics Startparameter mit posix=False und zerreisst dabei Angaben wie -a="b c"."""
+    if posix:
+        return shlex.split(line, comments)
+    if os.name == "nt":
+        return [_Raw(line.strip())] if line.strip() else []
+    return winargs.split(line)
+
+
+def _popen(args, shell=False, **kwargs):
+    """Legendary startet Spiele unter Windows mit shell=True: Ein & im Kontonamen oder in einem Startparameter schnitte
+    den Rest ab und fuehrte ihn als eigenen Befehl aus. Hier startet das Programm direkt."""
+    if not shell or not kwargs.get("env"):  # nur der Spielstart gibt eine Umgebung mit, Deinstallationsprogramme bleiben wie sie sind
+        return subprocess.Popen(args, shell=shell, **kwargs)
+    exe, rest = os.path.normpath(args[0]), args[1:]
+    if exe.lower().endswith((".bat", ".cmd")) and any(set(a) & set('&|<>^%"') for a in [exe] + rest if not isinstance(a, _Raw)):
+        lcli.logger.error("Batch file cannot be started safely with these parameters")  # die laufen immer ueber die Eingabeaufforderung
+        sys.exit(1)
+    line = " ".join(a if isinstance(a, _Raw) else subprocess.list2cmdline([a]) for a in rest)
+    try:
+        try:
+            return subprocess.Popen(f'"{exe}" {line}', **kwargs)
+        except OSError as e:
+            if getattr(e, "winerror", None) != 740:
+                raise
+            os.startfile(exe, "runas", line, kwargs.get("cwd") or os.path.dirname(exe))  # Windows fragt nach Administratorrechten
+    except OSError as e:
+        lcli.logger.error(e.strerror or "Program could not be started")
+        sys.exit(1)
+
+
+def _read_items(self):
+    """Eintraege des alten Epic Launchers lesen. Ist einer beschaedigt (z. B. leer nach einem Absturz), brach Legendary
+    ganz ab - auch wenn er zu einem anderen Spiel gehoerte (Tester 27.12.2026). Jetzt wird nur dieser eine uebergangen."""
+    if not self.programdata_path or not os.path.isdir(self.programdata_path):
+        return
+    for name in os.listdir(self.programdata_path):
+        if not name.endswith(".item"):
+            continue
+        try:
+            with open(os.path.join(self.programdata_path, name), encoding="utf-8") as f:
+                data = json.load(f)
+            self.manifests[data["AppName"]] = data
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"WARNING: Epic Launcher: Eintrag {name} ist nicht lesbar und wird uebergangen ({type(e).__name__})", flush=True)
+
+
+class _Patched:
+    """Modul, bei dem einzelne Funktionen ersetzt sind"""
+
+    def __init__(self, module, **changed):
+        self.__dict__.update(changed, _module=module)
+
+    def __getattr__(self, name):
+        return getattr(self._module, name)
+
+
+lcore.shlex = _Patched(shlex, split=_split)
+if os.name == "nt":
+    lcli.subprocess = _Patched(subprocess, Popen=_popen)
+
+lcore.EPCLFS.read_manifests = _read_items
 lcore.LegendaryCore.get_game = _get_game
 lcore.LegendaryCore.get_cdn_manifest = _cdn_manifest
 lcore.LegendaryCore.get_delta_manifest = _delta_manifest

@@ -679,6 +679,7 @@ I18N.pt = {
   "Komponenten konnten nicht geladen werden – es wird alles installiert.": "Não foi possível carregar os componentes – será instalado tudo.",
   "Optionale Komponenten": "Componentes opcionais",
   "Grundpaket": "Pacote base",
+  "wird benötigt": "necessário",
   "Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.": "Mais ligações do que GB de memória ({ram} GB): em transferências muito grandes a memória pode ficar curta.",
   "Verschieben": "Mover",
   "Verschiebe …": "A mover …",

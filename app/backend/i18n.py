@@ -3,7 +3,7 @@
 Der deutsche Text ist der Schluessel; fehlt eine Uebersetzung, gilt Englisch.
 Je Sprache eine Datei lang_xx.py. Platzhalter: tr("{n} Dateien", n=3).
 """
-from . import lang_es, lang_fr, lang_it, lang_nl, lang_pl, lang_pt
+from . import lang_es, lang_fr, lang_it, lang_ja, lang_ko, lang_nl, lang_pl, lang_pt, lang_zh
 
 _lang = "de"
 
@@ -409,9 +409,9 @@ EN = {
     "Darin liegen Verknüpfungen auf andere Ordner – bitte von Hand prüfen.": "There are links to other folders in it – please check by hand.",
 }
 
-LANGUAGES = ("de", "en", "fr", "es", "it", "pl", "pt", "nl")
+LANGUAGES = ("de", "en", "fr", "es", "it", "pl", "pt", "nl", "zh", "ja", "ko")
 _LANGS = {"fr": lang_fr.TEXTS, "es": lang_es.TEXTS, "it": lang_it.TEXTS, "pl": lang_pl.TEXTS, "pt": lang_pt.TEXTS,
-          "nl": lang_nl.TEXTS}
+          "nl": lang_nl.TEXTS, "zh": lang_zh.TEXTS, "ja": lang_ja.TEXTS, "ko": lang_ko.TEXTS}
 
 
 def lang():

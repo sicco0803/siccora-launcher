@@ -30,6 +30,27 @@ CACHE_DIR = os.path.join(DATA_DIR, "components")
 _running = threading.Lock()  # nie zwei Pruefungen gleichzeitig (Platte + Arbeitsspeicher)
 
 
+def needed(app_name, tag):
+    """Ohne diese Komponente laeuft das Spiel nicht, obwohl Epic sie wie eine abwaehlbare fuehrt (wie core-rs/src/special.rs)."""
+    if app_name.startswith("Fortnite"):
+        return "optional" not in tag.lower()  # die Namen wechseln oft, dieses Wort ist seit Jahren gleich
+    return app_name == "a1e2ce30defe4a9187ebc14fc9d2bd8b" and tag == "English"  # Kerbal Space Program: hier liegt das Programm
+
+
+def with_needed(service, app_name, tags):
+    """Auswahl fuer eine neue Installation samt der Komponenten, ohne die das Spiel nicht laeuft."""
+    if not needed(app_name, "English"):  # betrifft nur wenige Spiele
+        return tags
+    known = [c["tag"] for c in available(service, app_name).get("components", [])]
+    return known if tags is None else sorted(set(tags) | {t for t in known if needed(app_name, t)})
+
+
+def _mark_needed(result):
+    for c in result["components"]:
+        c["required"] = needed(result["appName"], c["tag"])
+    return result
+
+
 def _cache_path(app_name):
     return os.path.join(CACHE_DIR, f"{app_name}.json")
 
@@ -109,6 +130,7 @@ def available(service, app_name):
               "components": sorted(({"tag": t, "size": s} for t, s in sizes.items()), key=lambda c: -c["size"]),
               "groups": [{"tags": list(k), "size": s} for k, s in groups.items()]}
     del manifest
+    _mark_needed(result)
     _available.clear()  # nur das zuletzt gewaehlte behalten (Arbeitsspeicher)
     _available[key] = result
     return result
@@ -134,7 +156,7 @@ def analyse(service, app_name, refresh=False):
                 cached = json.load(f)
             if cached.get("fingerprint") == fp:
                 cached["freeSpace"] = shutil.disk_usage(local["path"]).free
-                return cached
+                return _mark_needed(cached)
         except (OSError, ValueError):
             pass
     with _running:
@@ -142,6 +164,7 @@ def analyse(service, app_name, refresh=False):
     if "error" not in result:
         result["fingerprint"], result["checked"] = fp, time.time()
         write_json(_cache_path(app_name), result)
+        _mark_needed(result)
     return result
 
 
@@ -250,12 +273,12 @@ def record_change(service, app_name, selected, removed, added):
 
 def summarize(analysis, selected):
     """Exakte Wirkung einer Auswahl (dieselbe Regel wie beim Loeschen, siehe oben)."""
-    sel = set(selected)
+    sel = set(selected) | {c["tag"] for c in analysis["components"] if c.get("required")}
     removed = {c["tag"] for c in analysis["components"] if c["installed"]} - sel
     gone = [g for g in analysis["groups"] if removed & set(g["tags"]) and not sel & set(g["tags"])]
     added = sorted(sel - {c["tag"] for c in analysis["components"] if c["installed"]})
     # geladen wird nur, wenn etwas neu gewaehlt ist - dann ergaenzt Legendary alles Fehlende der Auswahl
     download = (analysis["baseMissing"] + sum(g["missingSize"] for g in analysis["groups"] if sel & set(g["tags"]))
                 if added else 0)
-    return {"download": download, "freed": sum(g["presentSize"] for g in gone),
+    return {"selected": sorted(sel), "download": download, "freed": sum(g["presentSize"] for g in gone),
             "filesRemoved": sum(g["present"] for g in gone), "removed": sorted(removed), "added": added}

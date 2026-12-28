@@ -829,7 +829,8 @@ async function deleteLocal(key) {
 }
 
 // --- Startseite: Bausteine ----------------------------------------------------
-const LOCALES = { de: 'de-DE', en: 'en-US', fr: 'fr-FR', es: 'es-ES', it: 'it-IT', pl: 'pl-PL', pt: 'pt-PT', nl: 'nl-NL' };
+const LOCALES = { de: 'de-DE', en: 'en-US', fr: 'fr-FR', es: 'es-ES', it: 'it-IT', pl: 'pl-PL', pt: 'pt-PT', nl: 'nl-NL',
+  zh: 'zh-CN', ja: 'ja-JP', ko: 'ko-KR' };
 const locale = () => LOCALES[LANG] || 'en-US';
 
 function money(value, currency) {
@@ -1587,6 +1588,8 @@ function compName(tag) {
   if (tag.startsWith('platform_')) return t('Zielplattform {p}', { p: tag.slice(9) });
   return tag;
 }
+// Ohne diese Komponente laeuft das Spiel nicht (backend/components.needed) - nicht abwaehlbar
+const neededMark = (c) => (c.required ? ` <span class="tag-needed">${esc(t('wird benötigt'))}</span>` : '');
 const bytes = (b) => mb(b / 1048576);
 const optDlg = { app: null, data: null };
 
@@ -1651,9 +1654,9 @@ async function openOptions(appName, refresh = false) {
   }
   $('#opt-body').innerHTML = `
     <div class="opt-list">${comps.map((c) => `
-      <label class="opt-row"><span class="name">${esc(compName(c.tag))}</span>
+      <label class="opt-row"><span class="name">${esc(compName(c.tag))}${neededMark(c)}</span>
         <span class="size">${bytes(c.size)}</span>
-        <input type="checkbox" data-tag="${esc(c.tag)}" ${c.installed ? 'checked' : ''}></label>`).join('')}</div>
+        <input type="checkbox" data-tag="${esc(c.tag)}" ${c.installed || c.required ? 'checked' : ''} ${c.required ? 'disabled' : ''}></label>`).join('')}</div>
     <div class="opt-sum" id="opt-summary"></div>
     <div id="opt-note"></div>
     <p class="hint">${esc(t('Stand: {ago}', { ago: ago(optDlg.data.checked) }))} ·
@@ -2015,12 +2018,12 @@ async function loadInstallOptions(appName) {
   go.disabled = false;
   if (!o.components.length) { box.innerHTML = ''; return; }
   state.install.opts = o;
-  state.install.tags = o.components.map((c) => c.tag).filter((tag) => !OPTIONAL_OFF(tag));
+  state.install.tags = o.components.map((c) => c.tag).filter((tag) => !OPTIONAL_OFF(tag) || o.components.some((c) => c.tag === tag && c.required));
   box.innerHTML = `<div class="field"><span>${esc(t('Optionale Komponenten'))}</span>
     <div class="opt-list">${o.components.map((c) => `
-      <label class="opt-row"><span class="name">${esc(compName(c.tag))}</span>
+      <label class="opt-row"><span class="name">${esc(compName(c.tag))}${neededMark(c)}</span>
         <span class="size">${bytes(c.size)}</span>
-        <input type="checkbox" data-inst-tag="${esc(c.tag)}" ${state.install.tags.includes(c.tag) ? 'checked' : ''}></label>`).join('')}</div></div>
+        <input type="checkbox" data-inst-tag="${esc(c.tag)}" ${state.install.tags.includes(c.tag) ? 'checked' : ''} ${c.required ? 'disabled' : ''}></label>`).join('')}</div></div>
     <div class="opt-sum" id="inst-sum"></div>`;
   box.querySelectorAll('[data-inst-tag]').forEach((el) => {
     el.onchange = () => {

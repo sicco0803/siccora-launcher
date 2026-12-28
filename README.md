@@ -66,9 +66,9 @@ Developed and maintained by Mike Rieckhoff ([@sicco0803](https://github.com/sicc
   [catalog](https://github.com/sicco0803/siccora-plugins). Every plugin runs
   isolated and may only do what you allow when installing it. Write your own
   with the [plugin guide](docs/PLUGINS.md) and the folder `plugin-template`
-- **Epic's new launcher:** installations made with it are recognised (its data is
-  only read, never changed)
-- English, German, French, Spanish, Italian, Polish, Portuguese, Dutch; settings,
+- **Epic's new launcher:** installations made with it are recognised; after an
+  update both launchers show the same version
+- English, German, French, Spanish, Italian, Polish, Portuguese, Dutch, plus Chinese, Japanese and Korean (beta); settings,
   download speed limit
 - ~200 MB RAM, 0 % CPU when idle
 

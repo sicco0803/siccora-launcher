@@ -3,7 +3,8 @@
 // Uebersetzung, erscheint Englisch. Neue Sprache: Datei in ui/lang/ + backend/lang_xx.py.
 // Platzhalter in geschweiften Klammern: t('{n} Dateien', { n: 3 }).
 
-const LANGUAGES = { de: 'Deutsch', en: 'English', fr: 'Français', es: 'Español', it: 'Italiano', pl: 'Polski', pt: 'Português', nl: 'Nederlands' };
+const LANGUAGES = { de: 'Deutsch', en: 'English', fr: 'Français', es: 'Español', it: 'Italiano', pl: 'Polski', pt: 'Português', nl: 'Nederlands',
+  zh: '简体中文 (Beta)', ja: '日本語 (Beta)', ko: '한국어 (Beta)' };
 
 const I18N = {
   en: {
@@ -703,6 +704,7 @@ const I18N = {
     'Komponenten konnten nicht geladen werden – es wird alles installiert.': 'Components could not be loaded – everything will be installed.',
     'Optionale Komponenten': 'Optional components',
     'Grundpaket': 'Base package',
+    'wird benötigt': 'required',
     'Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.': 'More connections than GB of memory ({ram} GB): very large downloads may run short of memory.',
     'Verschieben': 'Move',
     'Verschiebe …': 'Moving …',
@@ -1007,14 +1009,16 @@ function t(key, vars) {
 
 function detectLanguage(saved) {
   if (saved && LANGUAGES[saved]) return saved;
-  const nav = (navigator.language || 'de').slice(0, 2).toLowerCase();
+  const full = (navigator.language || 'de').toLowerCase();
+  if (/^zh-(hant|tw|hk|mo)/.test(full)) return 'en';  // wir haben nur vereinfachtes Chinesisch
+  const nav = full.slice(0, 2);
   return LANGUAGES[nav] ? nav : 'en';
 }
 
 // Feste Texte im HTML: data-i18n (Text), data-i18n-html (mit Markup, nur eigene Texte),
 // data-i18n-ph (Platzhalter), data-i18n-title (Tooltip)
 function applyStatic(root = document) {
-  document.documentElement.lang = LANG;
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : LANG;  // waehlt die passenden Schriftzeichen
   root.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   root.querySelectorAll('[data-i18n-html]').forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
   root.querySelectorAll('[data-i18n-ph]').forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });

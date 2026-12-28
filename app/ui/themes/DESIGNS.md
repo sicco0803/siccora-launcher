@@ -94,7 +94,7 @@ Sits at the very top. Without it the launcher doesn't recognise the file.
 |---|---|---|
 | `id` | e.g. `ocean` | The ID, see above. Needed for the catalog |
 | `name` | text, max. 40 characters | Name in the design list |
-| `name-xx` | text, optional | Name in another language: `name-de`, `name-es`, `name-fr`, `name-it`, `name-nl`, `name-pl`, `name-pt` |
+| `name-xx` | text, optional | Name in another language: `name-de`, `name-es`, `name-fr`, `name-it`, `name-ja`, `name-ko`, `name-nl`, `name-pl`, `name-pt`, `name-zh` |
 | `author` | text, max. 60 characters | Your name or nickname. Needed for the catalog |
 | `version` | e.g. `1.0.0` | Three numbers with dots. Needed for the catalog, it finds updates by it |
 | `description` | text, max. 200 characters | One sentence for the catalog. Other languages like the name: `description-de` and so on |

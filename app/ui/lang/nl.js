@@ -679,6 +679,7 @@ I18N.nl = {
   "Komponenten konnten nicht geladen werden – es wird alles installiert.": "Onderdelen konden niet worden geladen – alles wordt geïnstalleerd.",
   "Optionale Komponenten": "Optionele onderdelen",
   "Grundpaket": "Basispakket",
+  "wird benötigt": "vereist",
   "Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.": "Meer verbindingen dan GB geheugen ({ram} GB): bij zeer grote downloads kan het geheugen krap worden.",
   "Verschieben": "Verplaatsen",
   "Verschiebe …": "Verplaatsen …",

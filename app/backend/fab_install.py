@@ -5,15 +5,17 @@ VaultCache bzw. behaltenes Asset, sonst Download in den Zwischenordner) ->
 Kopieren ins Ziel. Vorhandene Dateien werden nur ueberschrieben, wenn das
 ausdruecklich gewaehlt wurde.
 """
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import types
 
 import requests
 
-from . import fabdl
+from . import fabdl, plat
 from .i18n import tr
 from .vault import KEPT_MARKER, find_source
 
@@ -154,7 +156,7 @@ def plan(service, asset_id, artifact_id, target):
     files = {fm.filename: fm.file_size for fm in manifest.file_manifest_list.elements}
     name = project_folder_name(files, item["title"]) if kind == "COMPLETE_PROJECT" else None
     pairs, ignored = mapping(kind, files, target, name)
-    existing = [dest for _, dest in pairs if os.path.exists(dest)]
+    existing = [dest for _, dest in pairs if os.path.exists(plat.long_path(dest))]
     size = sum(files[rel] for rel, _ in pairs)
     return {
         "assetId": asset_id, "artifactId": artifact_id, "title": item["title"], "kind": kind,
@@ -175,6 +177,28 @@ def plan(service, asset_id, artifact_id, target):
     }
 
 
+def _copy_whole(source, dest):
+    """Erst eine Zwischendatei daneben, dann umbenennen: Nach Absturz oder Stromausfall liegt im Ziel nie eine
+    halbe Datei. "Erneut versuchen" hielte sie sonst fuer vorhanden und wuerde sie ueberspringen."""
+    name = hashlib.sha1(os.path.basename(dest).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    part = os.path.join(os.path.dirname(dest), f".siccora-{name}.part")
+    _discard(part)  # Rest eines frueheren Abbruchs
+    try:
+        shutil.copy2(source, part)
+        os.replace(part, dest)
+    except BaseException:
+        _discard(part)
+        raise
+
+
+def _discard(part):
+    try:
+        os.chmod(part, stat.S_IWRITE | stat.S_IREAD)  # copy2 uebernimmt auch den Schreibschutz
+        os.remove(part)
+    except OSError:
+        pass
+
+
 def copy_into_place(cache_dir, kind, target, project_name, overwrite, progress=None):
     """Aus dem Zwischenordner ins Ziel kopieren. Gibt (kopiert, uebersprungen) zurueck."""
     files = []
@@ -185,11 +209,12 @@ def copy_into_place(cache_dir, kind, target, project_name, overwrite, progress=N
     pairs, _ = mapping(kind, files, target, project_name)
     copied = skipped = 0
     for i, (rel, dest) in enumerate(pairs):
+        dest = plat.long_path(dest)
         if os.path.exists(dest) and not overwrite:
             skipped += 1
         else:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copy2(os.path.join(cache_dir, *rel.split("/")), dest)
+            _copy_whole(plat.long_path(os.path.join(cache_dir, *rel.split("/"))), dest)
             copied += 1
         if progress and i % 50 == 0:
             progress(100.0 * (i + 1) / max(len(pairs), 1))

@@ -80,7 +80,7 @@ Und **`app.js`**, die Funktion:
 const $ = (s) => document.querySelector(s);
 
 siccora.ready().then(async (info) => {
-  // info.lang ist die Sprache des Launchers: en, de, fr, es, it, pl, pt, nl
+  // info.lang ist die Sprache des Launchers: en, de, fr, es, it, pl, pt, nl, zh, ja, ko
   if (info.lang === 'de') $('#title').textContent = 'Hallo!';
   $('#count').textContent = (await siccora.storage.get('clicks')) || 0;
 });
@@ -255,12 +255,15 @@ Baue statt `confirm()` eine eigene kleine Rückfrage in deine Seite, z. B. „zu
 | `permissions` | nein | siehe unten – bitte nur um das, was du brauchst |
 | `i18n` | nein | übersetzte Texte, siehe unten |
 
-Der Launcher spricht acht Sprachen (`en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`). Schreib die Haupttexte auf Englisch und ergänze
+Der Launcher spricht elf Sprachen (`en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`, `zh`, `ja`, `ko`). Schreib die Haupttexte auf Englisch und ergänze
 Übersetzungen, wenn du magst. Fehlt eine, erscheint der Haupttext:
 
 ```json
 "i18n": { "de": { "name": "Mein Plugin", "description": "Kurzer Text …", "labels": { "token": "Beispiel-Token" } } }
 ```
+
+Chinesisch (`zh`), Japanisch (`ja`) und Koreanisch (`ko`) gibt es ab Launcher 1.3.4. Ältere Launcher installieren ein Plugin nicht, wenn
+eine dieser Sprachen in `i18n` steht. Nutzt du sie dort, setze `"minLauncher": "1.3.4"`. Für `changes.json` gilt das nicht.
 
 `labels` übersetzt das `label` eines Schlüssels. Übersetzungen ändern nur Texte, nie Rechte.
 
@@ -509,7 +512,7 @@ Lege neben `plugin.json` eine Datei `changes.json` an. Beim Update zeigt der Lau
 ```
 
 - Je Version eine Liste mit höchstens 12 Punkten, jeder bis 240 Zeichen, reiner Text ohne Links oder HTML.
-- Sprachen: `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`. Fehlt die Sprache des Nutzers, sieht er Englisch. Eine Liste ohne Sprache gilt
+- Sprachen: `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`, `zh`, `ja`, `ko`. Fehlt die Sprache des Nutzers, sieht er Englisch. Eine Liste ohne Sprache gilt
   als Englisch.
 - Lass ältere Versionen stehen. Wer eine Version übersprungen hat, sieht alle Änderungen seit seiner eigenen, höchstens fünf Versionen.
 - Die Datei ist freiwillig. Fehlt sie, steht im Dialog, dass es zu dieser Version keine Beschreibung gibt. Fehler darin verhindern kein

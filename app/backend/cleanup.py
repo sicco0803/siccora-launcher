@@ -183,13 +183,14 @@ def clean(ids):
                 done += size
                 _progress(done=done, files=files)
             if os.path.isdir(folder) and not _is_link(folder):
-                for cur, dirs, names in os.walk(folder, topdown=False):
-                    for d in dirs:
-                        path = os.path.join(cur, d)
-                        if not _is_link(path):
-                            try:
-                                os.rmdir(path)  # nur leere Unterordner
-                            except OSError:
-                                pass
+                inner = []
+                for cur, dirs, names in os.walk(folder):  # von oben: nur so laesst sich eine Verknuepfung auslassen
+                    dirs[:] = [d for d in dirs if not _is_link(os.path.join(cur, d))]
+                    inner += [os.path.join(cur, d) for d in dirs]
+                for path in reversed(inner):
+                    try:
+                        os.rmdir(path)  # nur leere Unterordner
+                    except OSError:
+                        pass
     _progress(phase="", done=progress["total"])
     return {"freedMb": freed / 1048576, "files": files, "skipped": skipped}

@@ -12,6 +12,7 @@
   egl_bridge.py verify <appName> --repair - alles fuer "Ueberpruefen" pruefen (mit Siccora Core)
 """
 import collections
+import json
 import os
 import stat
 import sys
@@ -19,13 +20,16 @@ import time
 
 try:  # im Paket (entry.py) als backend-Modul, in der Entwicklung als Skript
     from . import lgd_run  # noqa: F401 - Einzelabruf statt Gesamt-Metadaten, Engines erlaubt
-    from . import egl_sync, egl_v2, rust_core
+    from . import egl_sync, egl_v2, plat, rust_core
 except ImportError:
     import lgd_run  # noqa: F401
     import egl_sync
     import egl_v2
+    import plat
     import rust_core
 from legendary.core import LegendaryCore
+
+EPIC_LIST = os.path.join(egl_sync.PROGRAMDATA, "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat")
 
 
 def keep_installed_components(core, app):
@@ -57,6 +61,31 @@ def keep_installed_components(core, app):
     print(f"Erkannte Komponenten: {', '.join(t for t in tags if t) or 'keine optionalen'}")
 
 
+def _epic_guid(app, path):
+    """Epics Kennung der Installation in diesem Ordner - nur, wenn auch ihre Dateiliste da ist. Sonst ''"""
+    store = os.path.join(path, ".egstore")
+    for name in os.listdir(store) if os.path.isdir(store) else []:
+        guid, ext = os.path.splitext(name)
+        if ext != ".mancpn" or not os.path.isfile(os.path.join(store, guid + ".manifest")):
+            continue
+        try:
+            with open(os.path.join(store, name), encoding="utf-8") as f:
+                if json.load(f)["AppName"] == app:
+                    return guid
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return ""
+
+
+def _epic_folder(app):
+    """Ordner aus der Gesamtliste des alten Epic Launchers - fuer den Fall, dass sein Einzel-Eintrag beschaedigt ist."""
+    try:
+        with open(EPIC_LIST, encoding="utf-8") as f:
+            return next((e["InstallLocation"] for e in json.load(f)["InstallationList"] if e["AppName"] == app), None)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def adopt(core, app, path):
     """Vorhandenen Ordner als Installation uebernehmen - liest nur, veraendert keine Spieldateien.
 
@@ -71,7 +100,10 @@ def adopt(core, app, path):
     if not game:
         print(f"ERROR: {app} nicht in der Bibliothek")
         return 1
-    manifest, igame = core.import_game(game, path)
+    guid = _epic_guid(app, path)
+    manifest, igame = core.import_game(game, path, egl_guid=guid)
+    if not guid:  # Liste kam frisch von Epic: ob die Dateien dazu passen, weiss noch niemand
+        igame.needs_verification = True
     files = manifest.file_manifest_list.elements
     base = [f for f in files if not any(t for t in (f.install_tags or []))] or files
     found = sum(os.path.exists(os.path.join(path, f.filename)) for f in base)
@@ -201,17 +233,153 @@ def _long(path):
     return path if path.startswith("\\\\?\\") else "\\\\?\\" + path
 
 
+def _same_file(a, b):
+    """Gleiche Groesse und Zeit? Die Groesse allein reicht nicht: Windows legt eine Kopie gleich in voller Groesse an, nach einem
+    Abbruch ist der Rest leer. Die Zeit des Originals bekommt sie erst ganz am Ende. USB-Platten merken sie sich nur auf 10 ms oder ganze 2 Sekunden genau."""
+    try:
+        one, two = os.stat(a), os.stat(b)
+    except OSError:
+        return False
+    limit = 2 if two.st_mtime_ns % 1_000_000_000 == 0 else 0.01
+    return one.st_size == two.st_size and abs(one.st_mtime - two.st_mtime) <= limit
+
+
+def _copy_all(src, dst):
+    """Alles nach dst kopieren, was dort fehlt oder anders ist. -> None oder die Fehlermeldung
+
+    Jede Datei bekommt ihren richtigen Namen erst, wenn sie fertig ist. Danach wird noch einmal verglichen - das ist zugleich
+    die Kontrolle und faengt Dateien ein, die sich waehrenddessen geaendert haben.
+    """
+    import shutil
+    root, target = _long(src), _long(dst)
+    os.makedirs(target, exist_ok=True)
+    for name in os.listdir(target):  # Rest eines Abbruchs
+        if name.startswith(MOVE_PART):
+            _force_remove(os.path.join(target, name))
+    part = os.path.join(target, f"{MOVE_PART}{os.getpid()}")
+    for attempt in range(3):
+        todo, done, total = [], 0, 0
+        for cur, dirs, names in os.walk(root, onerror=_raise):
+            there = os.path.normpath(os.path.join(target, os.path.relpath(cur, root)))
+            os.makedirs(there, exist_ok=True)  # auch leere Ordner
+            for name in [d for d in dirs if _is_link(os.path.join(cur, d))] + [n for n in names if os.path.islink(os.path.join(cur, n))]:
+                if not os.path.lexists(os.path.join(there, name)):
+                    goal = os.readlink(os.path.join(cur, name))
+                    plain = goal[4:] if goal.startswith("\\\\?\\") else goal
+                    if os.path.isabs(plain) and _inside(plain, src):  # zeigt in die Installation: am neuen Ort auf die neue
+                        goal = os.path.join(dst, os.path.relpath(plain, src))
+                    try:
+                        os.symlink(goal, os.path.join(there, name), target_is_directory=name in dirs)
+                    except OSError as e:
+                        return f"Verknuepfung {name} laesst sich am Ziel nicht anlegen - Original bleibt erhalten ({e})"
+            dirs[:] = [d for d in dirs if not _is_link(os.path.join(cur, d))]
+            for name in names:
+                path = os.path.join(cur, name)
+                if os.path.islink(path):
+                    continue
+                size = os.path.getsize(path)
+                total += size
+                if _same_file(path, os.path.join(there, name)):
+                    done += size
+                else:
+                    todo.append((path, os.path.join(there, name), size))
+        if not todo:
+            print(f"MOVE_PROGRESS {total} {total}", flush=True)
+            return None
+        free = shutil.disk_usage(target).free
+        if free < total - done:
+            return f"Nicht genug Platz am Ziel ({free // 1048576} MB frei, {(total - done) // 1048576} MB noetig)"
+        shown = 0.0
+        for path, goal, size in todo:
+            try:
+                shutil.copy2(path, part)
+                if os.path.lexists(goal):
+                    _force_remove(goal)
+                os.replace(part, goal)
+            except FileNotFoundError:
+                if os.path.exists(path):
+                    raise
+                # inzwischen geloescht - der naechste Durchgang sieht es
+            done += size
+            if time.time() - shown >= 0.5:
+                shown = time.time()
+                print(f"MOVE_PROGRESS {done} {total}", flush=True)
+    return "Dateien aendern sich waehrend des Kopierens - bitte Editor/Spiel schliessen. Original bleibt erhalten"
+
+
+MOVE_PART = ".siccora-umzug-"
+
+
+def _raise(error):
+    raise error  # os.walk uebergeht unlesbare Ordner sonst still - ihr Inhalt waere mit dem Original weg
+
+
+def _is_link(path):
+    return os.path.islink(path) or os.path.isjunction(path)
+
+
+def _inside(path, root):
+    path, root = (os.path.normcase(os.path.abspath(p)) for p in (path, root))
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _force_remove(path):
+    if not os.path.islink(path):
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)  # schreibgeschuetzte Datei
+    os.remove(path)
+
+
+def _covered(old, new):
+    """Gibt es die Datei am neuen Ort, und ist die alte nicht inzwischen neuer? Nach dem Vergleich kann noch etwas gespeichert haben."""
+    if not os.path.lexists(new):
+        return False
+    if _is_link(old) or _is_link(new) or not os.path.isfile(old):
+        return True
+    return _same_file(old, new) or os.stat(old).st_mtime < os.stat(new).st_mtime - 0.01
+
+
+def _clear_old(src, dst):
+    """Original wegraeumen - nur, was es am neuen Ort auch gibt. Inzwischen Neues bleibt liegen."""
+    root, target = _long(src), _long(dst)
+    if not os.path.isdir(root):
+        return
+    kept = failed = 0
+    folders = []
+    for cur, dirs, names in os.walk(root):
+        folders.append(cur)
+        there = os.path.normpath(os.path.join(target, os.path.relpath(cur, root)))
+        links = [d for d in dirs if _is_link(os.path.join(cur, d))]
+        dirs[:] = [d for d in dirs if d not in links]  # nie hineingehen: was dahinter liegt, gehoert nicht zur Installation
+        for name in names + links:
+            path = os.path.join(cur, name)
+            if not _covered(path, os.path.join(there, name)):
+                kept += 1
+                continue
+            try:
+                if os.path.isjunction(path) or os.path.islink(path) and os.path.isdir(path) and os.name == "nt":
+                    os.rmdir(path)  # nur die Verknuepfung
+                else:
+                    _force_remove(path)
+            except OSError as e:
+                failed += 1
+                print(f"WARNING: {path}: {e}")
+    for cur in reversed(folders):  # von innen nach aussen
+        try:
+            os.rmdir(cur)  # scheitert, solange noch etwas darin liegt
+        except OSError:
+            pass
+    if kept or failed:
+        print(f"Am alten Ort geblieben: {kept} neue Dateien, {failed} nicht loeschbar", flush=True)
+
+
 def move(core, app, src, dst):
     """Installation verschieben - auch in einen Unterordner oder auf ein anderes Laufwerk.
 
     src/dst sind die vollstaendigen Ordner (z. B. D:\\Devkit -> E:\\Work\\Devkit). Gleiches Laufwerk:
-    nur umbenennen (Sekunden). Anderes Laufwerk: kopieren, pruefen, dann erst Legendary auf den
-    neuen Ort umstellen und das Original loeschen. Abgebrochen/neu gestartet: bereits kopierte
-    Dateien (gleiche Groesse) werden uebersprungen; steht Legendary schon auf dem Ziel, wird nur
-    noch das Original weggeraeumt.
+    nur umbenennen (Sekunden). Anderes Laufwerk: kopieren, vergleichen, dann erst Legendary auf den
+    neuen Ort umstellen und das Original loeschen. Abgebrochen/neu gestartet: fertige Dateien werden
+    uebersprungen; steht Legendary schon auf dem Ziel, wird nur noch das Original weggeraeumt.
     """
-    import shutil
-    import stat
     igame = core.get_installed_game(app)
     if not igame:
         print(f"ERROR: {app} ist nicht installiert")
@@ -224,68 +392,53 @@ def move(core, app, src, dst):
         if os.path.normcase(current) != os.path.normcase(src):
             print(f"ERROR: Installation liegt nicht mehr in {src}")
             return 1
-        same_drive = os.path.splitdrive(src)[0].lower() == os.path.splitdrive(dst)[0].lower()
-        if same_drive and os.path.commonpath([os.path.normcase(src), os.path.normcase(dst)]) == os.path.normcase(src):
+        if _inside(dst, src):
             print("ERROR: Das Ziel liegt innerhalb der Installation")
             return 1
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        moved = False
-        if not os.path.exists(dst) and same_drive:  # Linux: anderes Dateisystem -> Umbenennen scheitert (EXDEV) -> kopieren
-            try:
-                os.rename(_long(src), _long(dst))  # gleiches Laufwerk: sofort, auch in einen Unterordner
-                moved = True
-                print("MOVE_PROGRESS 1 1", flush=True)
-            except OSError as e:
-                if getattr(e, "winerror", None) in (5, 32):  # Zugriff verweigert / in Benutzung
-                    print(f"ERROR: Dateien sind in Benutzung - bitte Editor/Spiel und Explorer-Fenster schliessen ({e})")
+        same_drive = plat.same_volume(src if os.path.exists(src) else os.path.dirname(src), dst)
+        if not os.path.isdir(_long(src)):
+            # umbenannt, aber vor dem Eintragen abgebrochen? Sonst ist das Laufwerk gerade nicht da - dann nichts eintragen
+            if not same_drive or not os.path.isdir(_long(dst)):
+                print(f"ERROR: Ordner nicht gefunden: {src}")
+                return 1
+        else:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            moved = False
+            if not os.path.exists(dst) and same_drive:
+                try:
+                    os.rename(_long(src), _long(dst))  # gleiches Laufwerk: sofort, auch in einen Unterordner
+                    moved = True
+                    print("MOVE_PROGRESS 1 1", flush=True)
+                except OSError as e:
+                    if getattr(e, "winerror", None) in (5, 32):  # Zugriff verweigert / in Benutzung
+                        print(f"ERROR: Dateien sind in Benutzung - bitte Editor/Spiel und Explorer-Fenster schliessen ({e})")
+                        return 1
+                    print(f"Umbenennen nicht moeglich ({e}) - kopiere stattdessen")
+            if not moved:
+                try:
+                    problem = _copy_all(src, dst)
+                except OSError as e:
+                    problem = f"Kopieren fehlgeschlagen - Original bleibt erhalten ({e})"
+                if problem:
+                    print(f"ERROR: {problem}")
                     return 1
-                print(f"Umbenennen nicht moeglich ({e}) - kopiere stattdessen")
-        if not moved:
-            files, total = [], 0
-            for cur, dirs, names in os.walk(_long(src)):
-                dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(cur, d))]
-                for n in names:
-                    p = os.path.join(cur, n)
-                    size = os.path.getsize(p)
-                    files.append((p, size))
-                    total += size
-            free = shutil.disk_usage(os.path.dirname(dst)).free
-            if free < total:
-                print(f"ERROR: Nicht genug Platz am Ziel ({free // 1048576} MB frei, {total // 1048576} MB noetig)")
-                return 1
-            done, shown = 0, 0.0
-            for p, size in files:
-                target = _long(os.path.join(dst, os.path.relpath(p, _long(src))))
-                if not (os.path.isfile(target) and os.path.getsize(target) == size):  # nach Fortsetzen ueberspringen
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
-                    shutil.copy2(p, target)
-                done += size
-                if time.time() - shown >= 0.5:
-                    shown = time.time()
-                    print(f"MOVE_PROGRESS {done} {total}", flush=True)
-            print(f"MOVE_PROGRESS {total} {total}", flush=True)
-            # Kontrolle: jede Datei mit gleicher Groesse am Ziel?
-            missing = [p for p, size in files
-                       if os.path.getsize(_long(os.path.join(dst, os.path.relpath(p, _long(src))))) != size]
-            if missing:
-                print(f"ERROR: {len(missing)} Dateien wurden nicht vollstaendig kopiert - Original bleibt erhalten")
-                return 1
         if not core.lgd.lock_installed():
             print("ERROR: installed data lock")
             return 1
         igame.install_path = dst
         core.lgd.set_installed_game(app, igame)
         print("MOVE_RECORDED", flush=True)
-        if moved:
-            print("MOVE_DONE")
-            return 0
-
-    def force(func, path, _exc):
-        os.chmod(path, stat.S_IWRITE)  # schreibgeschuetzte Datei
-        func(path)
-    if os.path.exists(_long(src)):
+    # Zusatzinhalte und Plugins liegen im selben Ordner und ziehen mit
+    for other in core.lgd.get_installed_list():
+        if other.app_name != app and other.install_path and _inside(other.install_path, src):
+            if not core.lgd.lock_installed():
+                print("ERROR: installed data lock")
+                return 1
+            other.install_path = os.path.normpath(os.path.join(dst, os.path.relpath(os.path.abspath(other.install_path), src)))
+            core.lgd.set_installed_game(other.app_name, other)
+    if os.path.isdir(_long(src)):
         print("Loesche das Original …", flush=True)
-        shutil.rmtree(_long(src), onerror=force)
+        _clear_old(src, dst)
     print("MOVE_DONE")
     return 0
 
@@ -421,6 +574,12 @@ def main():
         item = egl_v2.find(app)  # neuer Epic Launcher: gleiche Kennung und Dateiliste, nur anders notiert
         if item and app not in core.egl.manifests:
             core.egl.manifests[app] = {**item, "DisplayName": game.app_title}
+        if app not in core.egl.manifests:  # Eintrag beschaedigt: aus dem Ordner selbst uebernehmen
+            folder = _epic_folder(app)
+            if not folder or not os.path.isdir(folder):
+                print(f"ERROR: Eintrag des Epic Launchers zu {app} fehlt oder ist beschaedigt")
+                return 1
+            return adopt(core, app, folder)
         core.egl_import(app)
         if not core.is_installed(app):
             print(f"ERROR: Uebernahme von {app} fehlgeschlagen")

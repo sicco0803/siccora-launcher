@@ -31,7 +31,7 @@ from backend.vault import asset_updates, epic_cached, epic_vault_dirs
 
 # im fertigen Paket liegen ui/ usw. im Entpack-Ordner von PyInstaller
 HERE = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 
 # Sprache fest in der Adresse: Fab ignoriert die Browsersprache und entscheidet sonst
 # selbst (bei Mike kam so eine fremde Sprache heraus); Fab: ?lang=de, Epic: /de/ bzw. /en-US/
@@ -42,9 +42,10 @@ STORES = {
 STORE_LANG = {"de": {"fab": "de", "epic": "de"}, "en": {"fab": "en", "epic": "en-US"},
               "fr": {"fab": "fr", "epic": "fr"}, "es": {"fab": "es", "epic": "es-ES"},
               "it": {"fab": "it", "epic": "it"}, "pl": {"fab": "pl", "epic": "pl"},
-              "pt": {"fab": "pt", "epic": "pt-BR"}, "nl": {"fab": "en", "epic": "en-US"}}  # Fab/Epic: kein Niederlaendisch
+              "pt": {"fab": "pt", "epic": "pt-BR"}, "nl": {"fab": "en", "epic": "en-US"},
+              "zh": {"fab": "zh-cn", "epic": "zh-CN"}, "ja": {"fab": "ja", "epic": "ja"}, "ko": {"fab": "ko", "epic": "ko"}}  # Fab/Epic: kein Niederlaendisch
 BROWSER_LANG = {"de": "de-DE", "en": "en-US", "fr": "fr-FR", "es": "es-ES", "it": "it-IT", "pl": "pl-PL",
-                "pt": "pt-PT", "nl": "nl-NL"}
+                "pt": "pt-PT", "nl": "nl-NL", "zh": "zh-CN", "ja": "ja-JP", "ko": "ko-KR"}
 
 
 def _safe(fn):
@@ -554,7 +555,7 @@ class Api:
         del self._components[app_name]
         return self._downloads.add("modify", app_name, item["title"] if item else app_name,
                                    from_egl=analysis["source"] == "egl", components={
-                                       "selected": sorted(selected), "removed": plan["removed"],
+                                       "selected": plan["selected"], "removed": plan["removed"],
                                        # nur bei neu gewaehlten Komponenten laden - ein reines Abwaehlen
                                        # soll nie nebenbei ein ausstehendes Update starten
                                        "adding": bool(plan["added"])})
@@ -1079,6 +1080,7 @@ class Api:
             return {"needsInstallDir": True}
         if tags is not None:  # gewaehlte Komponenten aus dem Installieren-Fenster
             tags = [str(t) for t in tags if t and isinstance(t, str)]
+        tags = components.with_needed(self._epic, app_name, tags)
         return self._downloads.add("install", app_name, item["title"], base_path=base, tags=tags)
 
     @_safe

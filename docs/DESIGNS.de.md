@@ -95,7 +95,7 @@ Steht ganz am Anfang. Ohne ihn erkennt der Launcher die Datei nicht.
 |---|---|---|
 | `id` | z. B. `ocean` | Die Kennung, siehe oben. Pflicht für den Katalog |
 | `name` | Text, höchstens 40 Zeichen | Name in der Design-Liste |
-| `name-xx` | Text, freiwillig | Name in einer anderen Sprache: `name-de`, `name-es`, `name-fr`, `name-it`, `name-nl`, `name-pl`, `name-pt` |
+| `name-xx` | Text, freiwillig | Name in einer anderen Sprache: `name-de`, `name-es`, `name-fr`, `name-it`, `name-ja`, `name-ko`, `name-nl`, `name-pl`, `name-pt`, `name-zh` |
 | `author` | Text, höchstens 60 Zeichen | Dein Name oder Spitzname. Pflicht für den Katalog |
 | `version` | z. B. `1.0.0` | Drei Zahlen mit Punkten. Pflicht für den Katalog, daran erkennt er Updates |
 | `description` | Text, höchstens 200 Zeichen | Ein Satz für den Katalog, am besten auf Englisch. Andere Sprachen wie beim Namen: `description-de` und so weiter |

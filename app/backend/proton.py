@@ -183,14 +183,6 @@ def command(runner, prefix, exe, args):
     return [runner["path"], "run", exe] + list(args), _compat_env(prefix)
 
 
-def split_params(params):
-    """Startparameter (eine Windows-Befehlszeile) in einzelne Argumente."""
-    try:
-        return shlex.split(params or "")
-    except ValueError:
-        return (params or "").split()
-
-
 def prereq_installer(install_path):
     """Epics Voraussetzungen-Paket, das jede Engine/jedes DevKit mitbringt (Visual C++, DirectX-Teile)."""
     for rel in (("Engine", "Extras", "Redist", "en-us", "UEPrereqSetup_x64.exe"),

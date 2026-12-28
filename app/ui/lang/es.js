@@ -679,6 +679,7 @@ I18N.es = {
   "Komponenten konnten nicht geladen werden – es wird alles installiert.": "No se pudieron cargar los componentes: se instalará todo.",
   "Optionale Komponenten": "Componentes opcionales",
   "Grundpaket": "Paquete base",
+  "wird benötigt": "necesario",
   "Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.": "Más conexiones que GB de memoria ({ram} GB): en descargas muy grandes puede faltar memoria.",
   "Verschieben": "Mover",
   "Verschiebe …": "Moviendo …",

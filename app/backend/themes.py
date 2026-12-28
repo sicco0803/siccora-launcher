@@ -14,7 +14,7 @@ Each file starts with an info block (guide: ui/themes/DESIGNS.md):
 
     /* @design
        name:     Sand              name shown in the design list (English)
-       name-de:  Sand              optional: name in another language (de, es, fr, it, nl, pl, pt)
+       name-de:  Sand              optional: name in another language (de, es, fr, it, ja, ko, nl, pl, pt, zh)
        base:     modern            siccora | modern   (take shapes, font and icons from Modern?)
        light:    yes               yes | no           (light colours: enable the light-surface tweaks)
        order:    50                position in the list (smaller = higher up)
@@ -42,7 +42,7 @@ PREFERRED = "ember"   # default for new installs and after removing the chosen d
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
 BASES = ("siccora", "modern")
 EXTRAS = ("hero", "menu")
-LANGS = ("de", "en", "es", "fr", "it", "nl", "pl", "pt")
+LANGS = ("de", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "zh")
 YES = ("yes", "true", "1", "ja")
 MAX_BYTES = 512 * 1024
 EXT = ".scdesign"

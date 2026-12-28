@@ -238,6 +238,7 @@ body.store-mode main { overflow: hidden; padding-bottom: 0; }
 .opt-row:last-child { border-bottom: 0; }
 .opt-row .size { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .opt-row input { width: 18px; height: 18px; accent-color: var(--brand); }
+.opt-row .tag-needed { color: var(--faint); font-size: 12px; }
 .opt-row.changed .name { color: var(--amber); }
 .opt-sum { display: grid; grid-template-columns: auto auto; justify-content: end; gap: 4px 16px;
   font-size: 13px; color: var(--muted); margin-top: 6px; text-align: right; }
@@ -823,3 +824,9 @@ body.has-dlbar .toast { bottom: calc(24px + var(--dock-h, 0px) + var(--dlbar-h, 
 :root[data-frame=own] body.nav-left .side { margin-top: -34px; }
 :root[data-frame=own] .overlay { padding: 34px 0; }
 :root[data-frame=own] .overlay .panel { max-height: calc(100vh - 76px); }
+
+/* Chinesisch, Japanisch, Koreanisch: Buttons nicht mitten im Wort umbrechen, Koreanisch nur an Leerzeichen;
+   Pfade in Consolas, sonst zeigt die japanische Schrift ¥ statt \ */
+:is(:lang(zh), :lang(ja), :lang(ko)) .btn { white-space: nowrap; }
+:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
+:is(:lang(zh), :lang(ja), :lang(ko)) :is(code, .pick input[type="text"]) { font-family: Consolas, "DejaVu Sans Mono", monospace; }

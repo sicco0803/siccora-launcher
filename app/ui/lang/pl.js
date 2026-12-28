@@ -679,6 +679,7 @@ I18N.pl = {
   "Komponenten konnten nicht geladen werden – es wird alles installiert.": "Nie udało się wczytać komponentów – zostanie zainstalowane wszystko.",
   "Optionale Komponenten": "Komponenty opcjonalne",
   "Grundpaket": "Pakiet podstawowy",
+  "wird benötigt": "wymagane",
   "Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.": "Więcej połączeń niż GB pamięci ({ram} GB): przy bardzo dużych pobieraniach może zabraknąć pamięci.",
   "Verschieben": "Przenieś",
   "Verschiebe …": "Przenoszenie …",

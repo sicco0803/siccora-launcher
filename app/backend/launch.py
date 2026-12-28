@@ -116,8 +116,8 @@ def _prereqs(log, runner, prefix, install_path):
         code = subprocess.run(cmd, cwd=os.path.dirname(setup), env=dict(os.environ, **env), stdout=log,
                               stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=900).returncode
         log.write(f"UEPrereqSetup beendet (Code {code})\n\n")
-        # 0 = ok, 3010 = ok (Neustart empfohlen), 1638 = neuere Version schon da
-        if code in (0, 3010, 1638):
+        # 0 = ok, 3010 = ok (Neustart empfohlen), 1638 = neuere Version schon da. Linux liefert davon nur das letzte Byte.
+        if code in {c & 0xFF for c in (0, 3010, 1638)}:
             with open(marker, "w", encoding="utf-8") as f:
                 f.write(str(time.time()))
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -156,14 +156,14 @@ def windows_command(install_path, exe, args):
 def _start_linux(app, exe, params, install_path, runner):
     """Im Hintergrund: beim ersten Start Epics Voraussetzungen im Prefix einrichten, dann das Programm
     starten. Alle Ausgaben (auch von Proton) landen in logs/start-<app>.log - hilft bei Problemen."""
-    from . import proton
+    from . import proton, winargs
     prefix = proton.prefix_dir(app)
     log_path = linux_log(app)
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         log.write(f"Runner: {runner['name']} ({runner['path']})\nPrefix: {prefix}\nProgramm: {exe}\nParameter: {params}\n\n")
         log.flush()
         _prereqs(log, runner, prefix, install_path)
-        cmd, env = proton.command(runner, prefix, exe, proton.split_params(params))
+        cmd, env = proton.command(runner, prefix, exe, winargs.split(params))
         log.write("Start: " + " ".join(cmd) + "\n\n")
         log.flush()
         plat.start_detached(cmd, cwd=install_path, env=dict(os.environ, **env), stdout=log, stderr=subprocess.STDOUT,

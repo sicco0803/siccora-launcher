@@ -679,6 +679,7 @@ I18N.fr = {
   "Komponenten konnten nicht geladen werden – es wird alles installiert.": "Impossible de charger les composants – tout sera installé.",
   "Optionale Komponenten": "Composants optionnels",
   "Grundpaket": "Paquet de base",
+  "wird benötigt": "requis",
   "Mehr Verbindungen als GB Arbeitsspeicher ({ram} GB): Bei sehr großen Downloads kann der Speicher knapp werden.": "Plus de connexions que de Go de mémoire ({ram} Go) : la mémoire peut manquer lors de très gros téléchargements.",
   "Verschieben": "Déplacer",
   "Verschiebe …": "Déplacement …",

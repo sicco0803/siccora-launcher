@@ -80,7 +80,7 @@ And **`app.js`**, the function:
 const $ = (s) => document.querySelector(s);
 
 siccora.ready().then(async (info) => {
-  // info.lang is the language of the launcher: en, de, fr, es, it, pl, pt, nl
+  // info.lang is the language of the launcher: en, de, fr, es, it, pl, pt, nl, zh, ja, ko
   if (info.lang === 'de') $('#title').textContent = 'Hallo!';
   $('#count').textContent = (await siccora.storage.get('clicks')) || 0;
 });
@@ -256,12 +256,15 @@ confirm".
 | `permissions` | no | see below – ask only for what you need |
 | `i18n` | no | translated texts, see below |
 
-The launcher speaks eight languages (`en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`). Write the main texts in English and add
+The launcher speaks eleven languages (`en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`, `zh`, `ja`, `ko`). Write the main texts in English and add
 translations if you like – missing ones fall back to the main text:
 
 ```json
 "i18n": { "de": { "name": "Mein Plugin", "description": "Kurzer Text …", "labels": { "token": "Beispiel-Token" } } }
 ```
+
+Chinese (`zh`), Japanese (`ja`) and Korean (`ko`) are new in launcher 1.3.4. Older launchers refuse to install a plugin whose `i18n`
+contains one of them. If you use them there, set `"minLauncher": "1.3.4"`. `changes.json` is not affected.
 
 `labels` translates the `label` of a secret. Translations only change texts, never permissions.
 
@@ -515,7 +518,7 @@ Put a file named `changes.json` next to `plugin.json`. On an update the launcher
 ```
 
 - One list per version with at most 12 items of up to 240 characters each, plain text without links or HTML.
-- Languages: `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`. If the user's language is missing, they see English. A list without a
+- Languages: `en`, `de`, `fr`, `es`, `it`, `pl`, `pt`, `nl`, `zh`, `ja`, `ko`. If the user's language is missing, they see English. A list without a
   language counts as English.
 - Keep the older versions in the file. Users who skipped a version see every change since their own, up to five versions.
 - The file is optional. Without it the dialog says that there is no description for this version. Errors in it never block an update;
