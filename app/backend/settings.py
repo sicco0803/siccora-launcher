@@ -13,6 +13,7 @@ from .i18n import LANGUAGES, tr
 
 PATH = os.path.join(DATA_DIR, "settings.json")
 WORKER_CHOICES = (8, 16, 24, 32, 48, 64)
+MENU_STYLES = ("", "both", "text", "slim")
 SPEED_CHOICES = (0, 1, 2, 5, 10, 20, 50, 100)  # MB/s, 0 = keine Begrenzung
 
 
@@ -44,12 +45,15 @@ DEFAULTS = {
     "toolRunner": None,        # nur Linux: Proton/Wine fuer DevKits & Tools (leer = wie bei Spielen)
     "engineDir": None,         # nur Linux: Ziel fuer Engines aus dem Launcher-Download (None = Installationsordner bzw. ~/UnrealEngine)
     "theme": "ember",          # Design der Oberflaeche (Standard seit 06.12.2026: Siccora Ember) (Datei ui/themes/<id>.css, siehe themes.py)
-    "menuExpanded": False,     # Design "cinematic": Menue immer ausgeklappt statt nur beim Darueberfahren
+    "menuExpanded": False,     # bis 1.3.4: Design "cinematic" immer ausgeklappt; gilt nur noch, solange menuStyle leer ist
+    "menuStyle": "",           # "" = wie im Design, "both" = Symbole und Text, "text" = nur Text, "slim" = schmal, klappt beim Darueberfahren auf
     "pluginsEnabled": False,   # Plugin-System (experimentell) - aus: es wird nichts davon geladen
     "pluginDevMode": False,    # ungepackte Plugins aus einem Ordner laden (fuer Plugin-Entwickler)
     # Startseite, rechte Spalte: Reihenfolge und ausgeblendete Widgets ("disk", "plugin:<id>"). Updates bleibt fest oben.
     "homeWidgets": {"order": [], "hidden": []},
+    "pluginMenu": {"pinned": [], "hidden": []},  # Menue: vorne angeheftete und herausgenommene Plugins (alle anderen dahinter)
 }
+RE_PLUGIN = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 RE_WIDGET = re.compile(r"^(disk|plugin:[a-z0-9][a-z0-9-]{1,40})$")
 
 
@@ -118,18 +122,24 @@ def save(changes):
             if int(value) not in SPEED_CHOICES:
                 return {"error": tr("Ungültiges Tempolimit.")}
             value = int(value)
+        elif key == "menuStyle":
+            if value not in MENU_STYLES:
+                return {"error": tr("Unbekanntes Design.")}
+            data["menuExpanded"] = False  # die alte Einstellung ist damit abgeloest
         elif key == "theme":
             from . import themes
             if value not in themes.ids():  # nur Designs, die als Datei im Programmordner liegen
                 return {"error": tr("Unbekanntes Design.")}
-        elif key == "homeWidgets":
+        elif key in ("homeWidgets", "pluginMenu"):
+            parts, allowed, limit, error = (("order", "hidden"), RE_WIDGET, 60, "Ungültige Widget-Einstellung.") if key == "homeWidgets" \
+                else (("pinned", "hidden"), RE_PLUGIN, 500, "Ungültige Menü-Einstellung.")
             if not isinstance(value, dict):
-                return {"error": tr("Ungültige Widget-Einstellung.")}
+                return {"error": tr(error)}
             clean = {}
-            for part in ("order", "hidden"):
+            for part in parts:
                 items = value.get(part) or []
-                if not isinstance(items, list) or len(items) > 60 or not all(isinstance(i, str) and RE_WIDGET.match(i) for i in items):
-                    return {"error": tr("Ungültige Widget-Einstellung.")}
+                if not isinstance(items, list) or len(items) > limit or not all(isinstance(i, str) and allowed.match(i) for i in items):
+                    return {"error": tr(error)}
                 clean[part] = list(dict.fromkeys(items))
             value = clean
         elif key in ("gameRunner", "toolRunner"):

@@ -102,7 +102,7 @@ Sits at the very top. Without it the launcher doesn't recognise the file.
 | `base` | `siccora` or `modern` | `siccora`: square corners, capitals, Oswald font. `modern`: round corners, normal text, Inter font, menu icons |
 | `light` | `yes` or `no` | `yes` for light designs: soft shadows instead of dark borders, darker red and so on |
 | `order` | number | Position in the list, smaller = higher up. Default 100 |
-| `extras` | `hero`, `menu` | `hero`: large title image on the home page. `menu`: switch "Always expand menu" for designs with a slim icon bar. Separate with a space |
+| `extras` | `hero`, `menu` | `hero`: large title image on the home page. `menu`: the design brings its own slim icon bar. For the menu styles "Icons and text" and "Text only" the launcher sets `data-menu="open"`, and the design then shows the bar at full width. All other designs get the menu styles from the launcher; use `var(--nav-w, 194px)` wherever something has to start next to the menu. Separate with a space |
 
 ## What you can change
 

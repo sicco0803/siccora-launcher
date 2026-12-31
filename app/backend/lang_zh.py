@@ -102,6 +102,7 @@ TEXTS = {
     "Ordner existiert nicht oder ist ein Netzwerkpfad.": "文件夹不存在或是网络路径。",
     "Ungültige Anzahl Verbindungen.": "连接数无效。",
     "Ungültige Widget-Einstellung.": "小组件设置无效。",
+    "Ungültige Menü-Einstellung.": "菜单设置无效。",
     "Das Widget „{name}“ fehlt im Plugin.": "插件中缺少小组件“{name}”。",
     "Das ist der Vault-Cache des Epic Launchers – bitte einen eigenen Ordner wählen.": "这是 Epic Launcher 的保管库缓存，请选择单独的文件夹。",
     "Siccora Launcher öffnen": "打开 Siccora Launcher",

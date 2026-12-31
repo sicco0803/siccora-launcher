@@ -96,6 +96,7 @@ $('#click').onclick = async () => {
 ### 3. Load it
 
 **Settings → Plugins → Load folder …** → pick your folder. The plugin appears in the menu on the left, marked **DEV**. Click it.
+With four or more plugins there is also an **All plugins** page, where users choose which plugins stay in the menu.
 
 ### 4. Change something
 

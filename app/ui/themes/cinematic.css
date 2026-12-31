@@ -49,8 +49,10 @@
 :root[data-theme="cinematic"] #acc-open { padding-left: 17px; margin: 0 12px; }
 :root[data-theme="cinematic"] .acc-foot { margin-left: 24px; white-space: nowrap; }
 
-/* Option "Always expand menu": fixed width with labels, nothing expands or collapses */
+/* Menu style "Icons and text" or "Text only": fixed width with labels, nothing expands or collapses */
+:root[data-theme="cinematic"] { --nav-full: 224px; }
 :root[data-theme="cinematic"][data-menu="open"] { --rail: 224px; }
+:root[data-theme="cinematic"][data-nav="text"] { --rail: 194px; }
 :root[data-theme="cinematic"][data-menu="open"] .side,
 :root[data-theme="cinematic"][data-menu="open"] .side:is(:hover, :has(:focus-visible)) { width: var(--rail); box-shadow: none; transition: none; }
 :root[data-theme="cinematic"][data-menu="open"] .side :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot) {
@@ -59,7 +61,7 @@
 :root[data-theme="cinematic"][data-menu="open"] .count { position: static; margin-left: auto; }
 
 /* Large page title */
-:root[data-theme="cinematic"] .bar h1 { font-size: 30px; font-weight: 800; }
+:root[data-theme="cinematic"] .bar h1 { font-size: 33px; font-weight: 800; }
 
 /* Tiles: artwork in front, no border */
 :root[data-theme="cinematic"] :is(.tile, .card) { border-color: transparent; background: var(--surface); }

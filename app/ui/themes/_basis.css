@@ -61,7 +61,7 @@
 }
 
 /* Font weights and sizes */
-:root[data-theme-base="modern"] .bar h1 { font-weight: 700; font-size: 26px; }
+:root[data-theme-base="modern"] .bar h1 { font-weight: 700; font-size: 31px; }
 :root[data-theme-base="modern"] .home-head h2 { font-weight: 600; font-size: 15px; color: var(--ink); }
 :root[data-theme-base="modern"] h2.section { font-weight: 600; font-size: 13px; color: var(--muted); }
 :root[data-theme-base="modern"] .setting .label,

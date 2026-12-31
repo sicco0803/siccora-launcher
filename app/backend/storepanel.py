@@ -523,6 +523,7 @@ class GtkStorePanel:
         self._window = window
         self._view = None
         self._main = None
+        self._rect = None
 
     def _ui(self, fn):
         from gi.repository import GLib
@@ -555,8 +556,6 @@ class GtkStorePanel:
             self._main = self._main.get_child()
         view = WebKit2.WebView(related_view=self._main)  # gleiches Profil = gleiche Anmeldung
         view.set_name("siccora-store")
-        view.set_halign(Gtk.Align.START)
-        view.set_valign(Gtk.Align.START)
         view.get_settings().set_enable_developer_extras(False)
 
         def new_window(_v, action):
@@ -606,17 +605,26 @@ class GtkStorePanel:
         if not getattr(GtkStorePanel, "_ctx_hooked", False):  # Store und Konto teilen den Kontext
             GtkStorePanel._ctx_hooked = True
             ctx.connect("download-started", _engine_download)
+        overlay.connect("get-child-position", self._position)
+        view.set_no_show_all(True)
         overlay.add_overlay(view)
-        overlay.show_all()
-        view.hide()
+        overlay.show()  # nie show_all: das blendete versteckte Fenster (Musik-Player, zweites Panel) wieder ein
         self._view = view
         return view
 
     def _place(self, view, rect):
         scale = max(self._main.get_scale_factor(), 1) if self._main else 1
-        view.set_margin_start(int(rect["x"] / scale))
-        view.set_margin_top(int(rect["y"] / scale))
-        view.set_size_request(max(int(rect["w"] / scale), 1), max(int(rect["h"] / scale), 1))
+        x, y = int(rect["x"] / scale), int(rect["y"] / scale)
+        self._rect = (x, y, max(int((rect["x"] + rect["w"]) / scale) - x, 1), max(int((rect["y"] + rect["h"]) / scale) - y, 1))
+        view.queue_resize()
+
+    def _position(self, _overlay, child, area):
+        # Lage genau vorgeben. Mit set_size_request (nur eine Mindestgroesse) wurde das WebKit-Element nie wieder kleiner
+        # und verdeckte z. B. die Musikleiste, die erst nach dem Store erscheint.
+        if child is not self._view or not self._rect:
+            return False
+        area.x, area.y, area.width, area.height = self._rect
+        return True
 
     def show(self, url, rect):
         with _lock:

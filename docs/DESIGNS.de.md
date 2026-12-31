@@ -103,7 +103,7 @@ Steht ganz am Anfang. Ohne ihn erkennt der Launcher die Datei nicht.
 | `base` | `siccora` oder `modern` | `siccora`: eckig, Großbuchstaben, Schrift Oswald. `modern`: runde Ecken, normale Schreibung, Schrift Inter, Symbole im Menü |
 | `light` | `yes` oder `no` | `yes` für helle Designs: weiche Schatten statt dunkler Ränder, dunkleres Rot und so weiter |
 | `order` | Zahl | Platz in der Liste, kleiner = weiter oben. Standard 100 |
-| `extras` | `hero`, `menu` | `hero`: großes Titelbild auf der Übersicht. `menu`: Schalter „Menü immer ausgeklappt“ für Designs mit schmaler Symbolleiste. Mehrere mit Leerzeichen trennen |
+| `extras` | `hero`, `menu` | `hero`: großes Titelbild auf der Übersicht. `menu`: Das Design bringt eine eigene schmale Symbolleiste mit. Bei den Menü-Darstellungen „Symbole und Text“ und „Nur Text“ setzt der Launcher `data-menu="open"`, das Design zeigt die Leiste dann in voller Breite. Alle anderen Designs bekommen die Menü-Darstellungen vom Launcher. Nutze `var(--nav-w, 194px)` überall, wo etwas neben dem Menü beginnen soll. Mehrere mit Leerzeichen trennen |
 
 ## Was du ändern kannst
 

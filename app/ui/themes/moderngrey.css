@@ -24,11 +24,10 @@
   --ok: #5FC48A;
   --warn: #F2B858;
 }
-:root[data-theme="moderngrey"] body { grid-template-columns: 194px minmax(0, 1fr); }
 :root[data-theme="moderngrey"] .side { background: #292828; border-right-color: #f75b00; }
 :root[data-theme="moderngrey"] :is(.nav.active, .nav:not(.active):hover) { background: linear-gradient(135deg, #1F232B, #753900); }
 :root[data-theme="moderngrey"] #acc-name { font-weight: 400; }
-:root[data-theme="moderngrey"] .bar h1 { font-size: 33px; }
+:root[data-theme="moderngrey"] .bar h1 { font-size: 34px; }
 
 /* Cards and boxes: corners curved inwards, warm glow */
 :root[data-theme="moderngrey"] .tile,

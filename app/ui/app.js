@@ -22,7 +22,7 @@ const state = { openLogs: new Set(), logs: {}, activity: {}, openRepair: new Set
 let api;
 
 // Deutsche Texte sind die Uebersetzungs-Schluessel (siehe i18n.js)
-const TITLES = { tools: 'Werkzeuge', crashes: 'Abstürze', cleanup: 'Speicher aufräumen', account: 'Konto verwalten', home: 'Übersicht', games: 'Spiele', unreal: 'Unreal Engine', projects: 'UE-Projekte', fab: 'Fab-Bibliothek', store: 'Store', downloads: 'Downloads', settings: 'Einstellungen' };
+const TITLES = { plugins: 'Alle Plugins', tools: 'Werkzeuge', crashes: 'Abstürze', cleanup: 'Speicher aufräumen', account: 'Konto verwalten', home: 'Übersicht', games: 'Spiele', unreal: 'Unreal Engine', projects: 'UE-Projekte', fab: 'Fab-Bibliothek', store: 'Store', downloads: 'Downloads', settings: 'Einstellungen' };
 const FAB_ACTION = { ASSET_PACK: 'Zum Projekt', CODE_PLUGIN: 'In Engine', COMPLETE_PROJECT: 'Als Projekt' };
 const STATUS = { queued: 'Wartet', running: 'Läuft', paused: 'Pausiert', done: 'Fertig', failed: 'Fehler', cancelled: 'Abgebrochen' };
 const OPEN = ['queued', 'running', 'paused'];
@@ -102,14 +102,25 @@ async function builtinShapes(link) {
   } catch (err) { console.error('shapes', err); }
 }
 
-function applyTheme(id, menuExpanded) {
+function applyTheme(id, s = {}) {
   const info = themeInfo(id);
   const root = document.documentElement;
   root.dataset.theme = info.id;
   if (info.base === 'modern') root.dataset.themeBase = 'modern'; else delete root.dataset.themeBase;
   if (info.light) root.dataset.themeLight = ''; else delete root.dataset.themeLight;
-  root.dataset.menu = menuExpanded && (info.extras || []).includes('menu') ? 'open' : '';
+  // Menue-Darstellung: gilt fuer jedes Design. Designs mit "extras: menu" (Cinematic) haben ihre eigene schmale Leiste
+  // und bekommen fuer die ausgeklappte Fassung data-menu="open"; alle anderen regelt styles.css ueber data-nav
+  const own = (info.extras || []).includes('menu'), style = s.menuStyle || '';
+  root.dataset.menu = own && (style ? style !== 'slim' : s.menuExpanded) ? 'open' : '';
+  root.dataset.nav = own && style === 'slim' ? '' : style;
   setUserTheme(info.user ? info.id : null);
+  placeNav();
+}
+
+// Menue links (fast alle Designs) oder oben (Lumen)? Nur links wirken die Regeln fuer die schmale Leiste
+function placeNav() {
+  document.body.classList.toggle('nav-left', $('.side').offsetHeight > innerHeight / 2);
+  fitNav();
 }
 
 // Eigene Designs (Datenordner/themes): CSS kommt geprueft vom Backend und wirkt nur, solange das
@@ -132,7 +143,7 @@ async function setUserTheme(id, fresh = false) {
       toast(err.message);
     }
   }
-  if (el.dataset.id === id) el.textContent = userCss[id];  // inzwischen kein anderes gewaehlt
+  if (el.dataset.id === id) { el.textContent = userCss[id]; placeNav(); }  // inzwischen kein anderes gewaehlt
 }
 
 function toast(msg) {
@@ -2252,6 +2263,7 @@ async function render() {
   const none = `<p class="empty">${esc(t('Nichts gefunden.'))}</p>`;
 
   if (v.startsWith('plugin:')) { renderPlugin(v.slice(7)); return; }
+  if (v === 'plugins') { $('#refresh').hidden = true; renderPluginTiles(); return; }
 
   if (v === 'settings') {
     // sofort aus dem gemerkten Stand zeigen - beim ersten Besuch der Startseite ist der Python-Teil kurz
@@ -2318,8 +2330,9 @@ async function render() {
               <span class="tm-main"><span class="tm-title"></span><span class="tm-cards"><i></i><i></i><i></i></span><span class="tm-btn"></span></span></span>
             <span class="theme-name">${esc(themeName(x))}${x.user && !x.catalog ? ` <span class="theme-tag">${esc(t('Eigenes'))}</span>` : ''}</span></button>`;
         }).join('')}</div>
-        ${(cur.extras || []).includes('menu') ? setting('Menü immer ausgeklappt', 'Symbole und Beschriftung immer zeigen statt erst beim Darüberfahren.',
-          sw('menuExpanded', s.menuExpanded)) : ''}
+        ${setting('Menü-Darstellung', 'Gilt für alle Designs. Das schmale Menü zeigt nur Symbole und klappt auf, sobald du mit der Maus darübergehst.',
+          `<select data-setting="menuStyle">${[['', 'Wie im Design'], ['both', 'Symbole und Text'], ['text', 'Nur Text'], ['slim', 'Schmal (nur Symbole)']].map(([k, n]) =>
+            `<option value="${k}" ${k === (s.menuStyle || (s.menuExpanded && (cur.extras || []).includes('menu') ? 'both' : '')) ? 'selected' : ''}>${esc(t(n))}</option>`).join('')}</select>`)}
         ${setting('Eigenes Design erstellen', 'Im Browser per Mausklick Farben und Formen ändern, ganz ohne zu programmieren. Heraus kommt eine Design-Datei (.scdesign) für den Launcher.',
           `<button class="btn ghost small" data-url="${SITE}/designer/">${esc(t('Design online erstellen'))}</button>
            <button class="btn ghost small" data-guide="designs">${esc(t('Anleitung'))}</button>`)}
@@ -2394,10 +2407,10 @@ async function render() {
 
   if (v === 'account') {
     $('#meta').textContent = '';
-    $('#content').innerHTML = `<div class="store-bar"><div class="store-nav">
+    pageBar(`<div class="store-nav">
         <button class="btn ghost small" data-store-go="back" title="${esc(t('Zurück'))}">←</button>
-        <button class="btn ghost small" data-store-go="reload" title="${esc(t('Neu laden'))}">⟳</button></div></div>
-      <div id="store-frame" class="store-frame"><p class="loading">${esc(t('Lade …'))}</p></div>`;
+        <button class="btn ghost small" data-store-go="reload" title="${esc(t('Neu laden'))}">⟳</button></div>`);
+    $('#content').innerHTML = `<div id="store-frame" class="store-frame"><p class="loading">${esc(t('Lade …'))}</p></div>`;
     await call('store_show', (await call('account_url')).url, storeRect(), 'account');
     return;
   }
@@ -2405,17 +2418,15 @@ async function render() {
   if (v === 'store') {
     $('#meta').textContent = '';
     const tab = (k, label) => `<button class="tab ${state.storeTab === k ? 'active' : ''}" data-store-tab="${k}">${esc(label)}</button>`;
-    $('#content').innerHTML = `
-      <div class="store-bar">
+    pageBar(`
         <div class="tabs">${tab('fab', 'Fab')}${tab('epic', 'Epic Games Store')}</div>
         <div class="store-nav">
           <button class="btn ghost small" data-store-go="back" title="${esc(t('Zurück'))}">←</button>
           <button class="btn ghost small" data-store-go="forward" title="${esc(t('Vor'))}">→</button>
           <button class="btn ghost small" data-store-go="reload" title="${esc(t('Neu laden'))}">⟳</button>
           <button class="btn ghost small" data-store-window="1">${esc(t('Im eigenen Fenster'))}</button>
-        </div>
-      </div>
-      <div id="store-frame" class="store-frame"><p class="loading">${esc(t('Lade …'))}</p></div>`;
+        </div>`);
+    $('#content').innerHTML = `<div id="store-frame" class="store-frame"><p class="loading">${esc(t('Lade …'))}</p></div>`;
     await showStorePanel(state.storeUrl);
     state.storeUrl = null;
     return;
@@ -2643,14 +2654,44 @@ async function chooseLinuxEngineDir() {
 state.storeTab = 'fab';
 state.storeOpened = {}; // je Reiter: schon einmal geladen? (dann aktuelle Seite behalten)
 
+// Knoepfe von Store und Konto sitzen in der Titelzeile, damit die Webseite mehr Hoehe bekommt
+function pageBar(html = '') {
+  $('#page-bar').hidden = !html;
+  $('#page-bar').innerHTML = html;
+}
+
 function storeRect() {
   const frame = $('#store-frame');
   if (!frame) return null;
   // bis zum unteren Fensterrand ausdehnen
   frame.style.height = `${Math.max(200, window.innerHeight - dockHeight() - frame.getBoundingClientRect().top - 16)}px`;
   const r = frame.getBoundingClientRect();
+  const left = Math.max(r.left, menuEdge());
   const dpr = window.devicePixelRatio || 1;
-  return { x: r.left * dpr, y: r.top * dpr, w: r.width * dpr, h: r.height * dpr };
+  return { x: left * dpr, y: r.top * dpr, w: (r.right - left) * dpr, h: r.height * dpr };
+}
+
+// Rechte Kante des aufgeklappten schmalen Menues (0 = nichts verdeckt). Store, Konto und Plugin-Bereiche liegen als
+// eigene Fensterelemente UEBER der Oberflaeche und wuerden das Menue sonst verdecken - sie ruecken so lange zur Seite
+const menuOpen = () => { const s = $('.side'); return s.matches(':hover') || !!s.querySelector(':focus-visible'); };
+function menuEdge() {
+  const side = $('.side');
+  if (!document.body.classList.contains('nav-left') || side.offsetWidth <= side.parentElement.querySelector('main').getBoundingClientRect().left + 1 && !menuOpen()) return 0;
+  const full = parseFloat(getComputedStyle(side).getPropertyValue('--nav-full')) || 0;
+  return Math.max(side.getBoundingClientRect().right, menuOpen() ? full : 0);
+}
+// Hinweis-Schildchen nur, wo der Name nicht sowieso im Menue steht (links klappt das schmale Menue beim Zeigen auf)
+$('.side').addEventListener('mouseover', (e) => {
+  const nav = e.target.closest('.nav[data-i18n-title]');
+  if (nav) nav.title = document.body.classList.contains('nav-left') || nav.querySelector('.nav-label').getClientRects().length ? '' : t(nav.dataset.i18nTitle);
+});
+let menuEdgeSent = 0, menuEdgeTimer = 0;
+function syncMenuEdge() {
+  const edge = Math.round(menuEdge());
+  if (edge === menuEdgeSent) return;
+  menuEdgeSent = edge;
+  syncPluginArea();
+  if (state.view === 'store' || state.view === 'account') { const r = storeRect(); if (r) call('store_resize', r, state.view).catch(() => {}); }
 }
 
 async function showStorePanel(url) {
@@ -3041,6 +3082,7 @@ async function show(view, refresh = false) {
   $('#nav-plugins').classList.remove('open'); // die neue Seite zeigt sich selbst, nichts wieder einblenden
   $('.nav-plugins-btn')?.setAttribute('aria-expanded', 'false');
   document.body.classList.toggle('store-mode', panel(view));
+  if (!panel(view)) pageBar();
   document.body.classList.toggle('home-mode', view === 'home');
   document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('active', b.dataset.view === view
     || (b.dataset.view === 'tools' && TOOL_VIEWS.includes(view))));
@@ -3129,30 +3171,134 @@ async function loadPlugins() {
   return state.plugins;
 }
 
+// Welche Plugins stehen im Menue? Angeheftete zuerst, herausgenommene (on: false) nur in der Uebersicht "Alle Plugins"
+const PLUGINS_PLAIN = 3; // bis hierhin braucht das Menue keinen Eintrag "Alle Plugins" (ausser es ist etwas herausgenommen)
+function pluginMenuItems() {
+  const items = state.plugins?.enabled ? state.plugins.items.filter((p) => p.active) : [];
+  const { pinned = [], hidden = [] } = state.pluginMenu || {};
+  const rank = (p) => (pinned.includes(p.id) ? pinned.indexOf(p.id) : pinned.length);
+  return items.map((p) => ({ p, on: !hidden.includes(p.id) })).sort((a, b) => rank(a.p) - rank(b.p));
+}
+
 function renderPluginNav() {
   const box = $('#nav-plugins');
-  const items = state.plugins?.enabled ? state.plugins.items.filter((p) => p.active) : [];
-  box.hidden = !items.length;
+  const all = pluginMenuItems(), items = all.filter((i) => i.on).map((i) => i.p);
+  box.hidden = !all.length;
+  box.dataset.more = all.length > PLUGINS_PLAIN || items.length < all.length ? '1' : '';
   // Knopf + Liste: Designs mit Menue am oberen Rand (Lumen) zeigen die Liste als Dropdown, alle anderen offen
-  box.classList.toggle('single', items.length === 1);
-  box.innerHTML = `<button class="nav nav-plugins-btn" aria-haspopup="true" aria-expanded="false" aria-controls="nav-plugins-list"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label"></span><svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><div class="nav-plugins-list" id="nav-plugins-list">${items.map((p) => `<button class="nav nav-plugin" data-view="plugin:${esc(p.id)}" title="${esc(p.description || p.name)}"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label">${esc(p.shortName || p.name)}${p.source === 'dev' ? ' <span class="plugin-tag">DEV</span>' : ''}</span></button>`).join('')}</div>`;
+  box.classList.toggle('single', items.length + (box.dataset.more ? 1 : 0) === 1);
+  box.innerHTML = `<button class="nav nav-plugins-btn" aria-haspopup="true" aria-expanded="false" aria-controls="nav-plugins-list"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label"></span><svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button><div class="nav-plugins-list" id="nav-plugins-list">${items.map((p) => `<button class="nav nav-plugin" data-view="plugin:${esc(p.id)}" title="${esc(p.description || p.name)}"><svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg><span class="nav-label">${esc(p.shortName || p.name)}${p.source === 'dev' ? ' <span class="plugin-tag">DEV</span>' : ''}</span></button>`).join('')}<button class="nav nav-plugin nav-plugins-all" data-view="plugins" title="${esc(t('Alle Plugins öffnen, anheften oder aus dem Menü nehmen'))}"${box.dataset.more ? '' : ' hidden'}><svg class="ico" aria-hidden="true"><use href="#i-plugins"/></svg><span class="nav-label">${esc(t('Alle Plugins'))} <span class="nav-total">${all.length}</span></span></button></div>`;
   box.querySelector('.nav-plugins-btn').onclick = () => openPluginMenu(!box.classList.contains('open'));
   openPluginMenu(false);
   box.querySelectorAll('.nav-plugin').forEach((b) => {
     b.onclick = () => show(b.dataset.view);
     b.classList.toggle('active', b.dataset.view === state.view);
   });
-  syncPluginMenu();
-  if (state.view.startsWith('plugin:') && !items.some((p) => `plugin:${p.id}` === state.view)) show('settings');
+  fitNav();
+  if (state.view === 'plugins') { if (all.length) render(); else show('settings'); }
+  if (state.view.startsWith('plugin:') && !all.some((i) => `plugin:${i.p.id}` === state.view)) show('settings');
 }
 
-// Der Knopf des Dropdowns zeigt das gerade offene Plugin
+// Menue links: Werkzeuge, Einstellungen und Konto bleiben immer im Fenster. Reicht die Hoehe nicht, ruecken die
+// Eintraege zusammen, dann wandern die hinteren Plugins in die Uebersicht "Alle Plugins", zuletzt laesst sich das Menue rollen
+function fitNav() {
+  const cls = document.body.classList, box = $('#nav-plugins'), side = $('.side'), acc = $('.account');
+  const all = box.querySelector('.nav-plugins-all'), items = [...box.querySelectorAll('.nav-plugin:not(.nav-plugins-all)')];
+  cls.remove('nav-tight', 'nav-scroll');
+  items.forEach((b) => { b.hidden = false; });
+  if (all) all.hidden = !box.dataset.more;
+  if (cls.contains('nav-left')) {
+    const over = () => acc.getBoundingClientRect().bottom > side.getBoundingClientRect().bottom - parseFloat(getComputedStyle(side).paddingBottom) + 1;
+    if (over()) cls.add('nav-tight');
+    for (let i = items.length - 1; i >= 0 && over(); i--) { all.hidden = false; items[i].hidden = true; }
+    if (over()) cls.add('nav-scroll');
+  }
+  syncPluginMenu();
+  syncPluginTiles();
+}
+{
+  // Fenster, Konto und Schriften aendern die Hoehe. Das Aufklappen der schmalen Leiste aendert nur die Breite und zaehlt nicht
+  const parts = ['.side', '.brand', '.account'].map((x) => $(x));
+  let last = '', wait = false;
+  const watch = new ResizeObserver(() => {
+    if (wait) return;
+    wait = true;
+    requestAnimationFrame(() => {
+      wait = false;
+      const now = [innerHeight, ...parts.map((x) => x.offsetHeight)].join();
+      if (now === last) return;
+      placeNav();
+      last = [innerHeight, ...parts.map((x) => x.offsetHeight)].join();
+    });
+  });
+  parts.forEach((x) => watch.observe(x));
+}
+
+// Der Knopf des Dropdowns zeigt das gerade offene Plugin, "Alle Plugins" leuchtet auch fuer eines, das nicht im Menue steht
 function syncPluginMenu() {
   const btn = $('.nav-plugins-btn');
   if (!btn) return;
   const p = state.view.startsWith('plugin:') ? pluginById(state.view.slice(7)) : null;
-  btn.classList.toggle('active', !!p);
+  btn.classList.toggle('active', !!p || state.view === 'plugins');
   btn.querySelector('.nav-label').textContent = p ? (p.shortName || p.name) : t('Plugins');
+  const shown = p && [...document.querySelectorAll('.nav-plugin')].some((b) => !b.hidden && b.dataset.view === state.view);
+  $('.nav-plugins-all').classList.toggle('active', state.view === 'plugins' || (!!p && !shown));
+}
+
+// --- Uebersicht "Alle Plugins": oeffnen, anheften, aus dem Menue nehmen
+function renderPluginTiles() {
+  const all = pluginMenuItems();
+  if (!all.length) { show('settings'); return; }
+  const q = $('#search').value.trim().toLowerCase();
+  const hits = all.filter(({ p }) => !q || `${p.name} ${p.shortName || ''} ${p.author} ${p.description || ''}`.toLowerCase().includes(q)); // Reihenfolge wie im Menue
+  const icon = (p) => (p.icon && state.plugins.origin ? `<img src="${esc(`${state.plugins.origin}/p/${encodeURIComponent(p.id)}/${p.icon.split('/').map(encodeURIComponent).join('/')}`)}" alt="">` : '')
+    + '<svg class="ico" aria-hidden="true"><use href="#i-plugin"/></svg>';
+  const card = ({ p, on }) => `<div class="card plug-tile" data-plug="${esc(p.id)}">
+      <div class="plug-cover"><span class="plug-ghost" aria-hidden="true">${icon(p)}</span><span class="plug-icon">${icon(p)}</span>
+        ${p.source === 'dev' ? '<span class="plugin-tag">DEV</span>' : p.tier === 'official' ? `<span class="plugin-tag official">${esc(t('Offiziell'))}</span>` : ''}</div>
+      <div class="body"><div class="plug-name">${esc(p.name)}</div>
+        <div class="sub">${esc(t('von {author}', { author: p.author }))} · v${esc(p.version)}</div>
+        <p class="plug-desc" title="${esc(p.description || '')}">${esc(p.description || '')}</p>
+        <p class="plug-note" hidden>${esc(t('Im Menü ist gerade kein Platz dafür.'))}</p>
+        <div class="plug-actions"><button class="btn small plug-open" data-plugin-open="${esc(p.id)}" aria-label="${esc(`${t('Öffnen')}: ${p.name}`)}">${esc(t('Öffnen'))}</button>
+          <button class="btn ghost small plug-pin" data-plugin-pin="${esc(p.id)}" data-on="${on ? '1' : ''}" title="${esc(t(on ? 'Aus dem Menü nehmen' : 'Im Menü anheften'))}" aria-label="${esc(`${t(on ? 'Aus dem Menü nehmen' : 'Im Menü anheften')}: ${p.name}`)}"><svg class="ico" aria-hidden="true"><use href="#i-pin"/></svg>${esc(t(on ? 'Abheften' : 'Anheften'))}</button></div></div></div>`;
+  const groups = [['Im Menü', hits.filter((i) => i.on)], ['Nicht im Menü', hits.filter((i) => !i.on)]].filter(([, list]) => list.length);
+  const more = `<div class="home-actions"><button class="btn ghost small" data-plugin-manage="discover">${esc(t('Weitere entdecken'))}</button><button class="btn ghost small" data-plugin-manage="installed">${esc(t('Plugins verwalten'))}</button></div>`;
+  $('#content').innerHTML = groups.map(([title, list], n) => `<section class="plug-group"><div class="home-head"><h2>${esc(t(title))}</h2>${n ? '' : more}</div>
+      <div class="plug-grid">${list.map(card).join('')}</div></section>`).join('') || `<p class="empty">${esc(t('Nichts gefunden.'))}</p>`;
+  // Die ganze Karte oeffnet das Plugin (Maus), fuer die Tastatur gibt es die beiden Knoepfe
+  $('#content').querySelectorAll('.plug-tile').forEach((el) => { el.onclick = (e) => { if (!e.target.closest('button')) show(`plugin:${el.dataset.plug}`); }; });
+  // Symbol fehlt oder laesst sich nicht laden: das allgemeine Plugin-Symbol bleibt stehen
+  $('#content').querySelectorAll('.plug-cover img').forEach((img) => { img.onerror = () => img.remove(); });
+  syncPluginTiles();
+}
+
+function syncPluginTiles() {
+  if (state.view !== 'plugins') return;
+  const all = pluginMenuItems();
+  const placed = (id) => [...document.querySelectorAll('.nav-plugin')].some((b) => !b.hidden && b.dataset.view === `plugin:${id}`);
+  for (const { p, on } of all) {
+    const tile = document.querySelector(`.plug-tile[data-plug="${CSS.escape(p.id)}"]`);
+    if (!tile) continue;
+    tile.querySelector('.plug-note').hidden = !on || placed(p.id);
+  }
+  $('#meta').textContent = t('{n} von {m} angeheftet', { n: all.filter((i) => i.on).length, m: all.length });
+}
+
+// Neu Angeheftetes kommt nach vorn - so ist sicher Platz dafuer
+async function pinPlugin(id) {
+  const on = pluginMenuItems().find((i) => i.p.id === id)?.on;
+  const { pinned = [], hidden = [] } = state.pluginMenu || {};
+  const without = (list) => list.filter((x) => x !== id);
+  state.pluginMenu = on ? { pinned: without(pinned), hidden: [...without(hidden), id] } : { pinned: [id, ...without(pinned)], hidden: without(hidden) };
+  const y = $('main').scrollTop;
+  renderPluginNav(); // zeichnet auch die Uebersicht neu
+  $('main').scrollTop = y;
+  document.querySelector(`[data-plugin-pin="${CSS.escape(id)}"]`)?.focus();
+  try {
+    const r = await call('save_settings', { pluginMenu: state.pluginMenu });
+    if (r?.error) toast(r.error);
+  } catch (err) { toast(err.message); }
 }
 
 // Store und Plugin-Bereiche liegen als Fensterelemente UEBER der Oberflaeche - solange das Dropdown offen ist, weg damit
@@ -3270,7 +3416,7 @@ function syncPluginArea() {
   if (area && el?.isConnected && state.view === `plugin:${id}` && !document.querySelector('.overlay:not([hidden]), #nav-plugins.open')) {
     const f = el.getBoundingClientRect();
     const m = document.querySelector('main').getBoundingClientRect();
-    const left = Math.max(f.left, f.left + area.x, m.left);
+    const left = Math.max(f.left, f.left + area.x, m.left, menuEdge());
     const top = Math.max(f.top, f.top + area.y, m.top);
     const right = Math.min(f.right, f.left + area.x + area.w, m.right);
     const bottom = Math.min(f.bottom, f.top + area.y + area.h, m.bottom);
@@ -3286,6 +3432,8 @@ function syncPluginArea() {
   areaSync.id = rect ? id : null;
 }
 window.addEventListener('resize', () => requestAnimationFrame(syncPluginArea));
+// erst wenn das Menue zur Ruhe kommt: kurz darueberfahren laesst die Webseite in Ruhe
+new ResizeObserver(() => { clearTimeout(menuEdgeTimer); menuEdgeTimer = setTimeout(syncMenuEdge, 60); }).observe($('.side'));
 document.querySelector('main').addEventListener('scroll', syncPluginArea, { passive: true });
 new MutationObserver(syncPluginArea).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
 // anderes Design oder andere Sprache: die Leiste wird nicht neu geladen, also Farben nachreichen
@@ -3466,6 +3614,7 @@ function pluginSettingsHtml(s, setting) {
     </div>
     ${state.pluginPane === 'discover' ? catalogHtml() : `<div class="plugin-buttons">
       <button class="btn small" data-plugin-install="1">${esc(t('Plugin-Datei installieren …'))}</button>
+      ${st.items.some((p) => p.active) ? `<button class="btn ghost small" data-plugin-all="1">${esc(t('Alle Plugins'))}</button>` : ''}
       ${s.pluginDevMode ? `<button class="btn ghost small" data-plugin-dev="1">${esc(t('Ordner laden …'))}</button>
         <button class="btn ghost small" data-plugin-pack="1">${esc(t('Plugin-Datei erstellen …'))}</button>` : ''}
     </div>
@@ -3822,7 +3971,7 @@ async function saveSetting(changes) {
     await refreshAccount();
   }
   if ('showGames' in changes) applyGamesVisibility(s.showGames);
-  if ('theme' in changes || 'menuExpanded' in changes) applyTheme(s.theme, s.menuExpanded);
+  if ('theme' in changes || 'menuStyle' in changes) applyTheme(s.theme, s);
   if ('useEpicVault' in changes) state.fab = null; // Fab-Liste mit/ohne Epic-Cache neu laden
   if ('pluginsEnabled' in changes || 'pluginDevMode' in changes) await loadPlugins();
   toast(t('Gespeichert.'));
@@ -3856,7 +4005,7 @@ $('#filter-cat').onchange = render;
 $('#filter-sort').onchange = render;
 $('#filter-state').onchange = render;
 
-$('#content').addEventListener('click', async (e) => {
+async function onContentClick(e) {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.dataset.more) { toggleMore(b); return; }
@@ -4049,6 +4198,10 @@ $('#content').addEventListener('click', async (e) => {
     else if (b.dataset.resetSetting) await saveSetting({ [b.dataset.resetSetting]: null });
     else if (b.dataset.openLog) await call('open_folder', b.dataset.openLog);
     else if (b.dataset.pluginInstall) await installPlugin();
+    else if (b.dataset.pluginOpen) await show(`plugin:${b.dataset.pluginOpen}`);
+    else if (b.dataset.pluginPin) await pinPlugin(b.dataset.pluginPin);
+    else if (b.dataset.pluginManage) { state.settingsTab = 'plugins'; state.pluginPane = b.dataset.pluginManage; await show('settings'); }
+    else if (b.dataset.pluginAll) await show('plugins');
     else if (b.dataset.designPane) { state.designPane = b.dataset.designPane; await render(); }
     else if (b.dataset.designsRefresh) { const p = loadDesigns(true); state.designShots = Object.fromEntries(Object.entries(state.designShots).filter(([, x]) => x.image)); render(); await p; }
     else if (b.dataset.designInstall) await installDesign(b);
@@ -4077,7 +4230,9 @@ $('#content').addEventListener('click', async (e) => {
       show('settings');
     }
   } catch (err) { toast(err.message); }
-});
+}
+$('#content').addEventListener('click', onContentClick);
+$('#page-bar').addEventListener('click', onContentClick);
 
 document.addEventListener('input', (e) => {
   if (e.target.matches?.('[data-catalog-search]')) filterCatalog(e.target.value);
@@ -4114,11 +4269,12 @@ async function boot(backend) {
   const settings = await call('settings');
   state.settings = settings;
   state.widgetCfg = settings.homeWidgets;
+  state.pluginMenu = settings.pluginMenu;
   state.platform = settings.platform || 'windows';
   document.documentElement.dataset.platform = state.platform;
   state.themes = settings.themes;
   await loadThemeFiles(themeList());
-  applyTheme(settings.theme, settings.menuExpanded);
+  applyTheme(settings.theme, settings);
   await setLanguage(detectLanguage(settings.language));
   $('.nav[data-view="games"]').hidden = !settings.showGames;
   if (settings.pluginsEnabled) loadPlugins();  // ausgeschaltet: nichts davon laden
@@ -4141,13 +4297,9 @@ if (window.siccoraFrame) {
   bar.addEventListener('click', (e) => { const b = e.target.closest('[data-win]'); if (b) { b.blur(); cmd(b.dataset.win); } });
   bar.querySelector('.win-top').addEventListener('mousedown', (e) => { if (e.button === 0) cmd('top'); });
   // Menue links: laeuft bis ganz oben durch. Menue oben (z. B. Lumen): beginnt unter der Leiste
-  const layout = () => {
-    const side = document.querySelector('.side');
-    document.body.classList.toggle('nav-left', side.offsetHeight > innerHeight / 2);
-  };
   let timer = 0;
   const update = async () => {
-    layout();
+    placeNav();
     const s = await window.pywebview?.api?.window_state?.();
     if (!s?.ok) return;
     bar.classList.toggle('is-max', s.max);
@@ -4155,8 +4307,8 @@ if (window.siccoraFrame) {
   };
   window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(update, 80); });
   window.addEventListener('pywebviewready', update);
-  new MutationObserver(() => requestAnimationFrame(layout)).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-  layout();
+  new MutationObserver(() => requestAnimationFrame(placeNav)).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  placeNav();
 }
 
 window.addEventListener('pywebviewready', () => boot(window.pywebview.api));

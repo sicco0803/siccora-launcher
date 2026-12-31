@@ -102,6 +102,7 @@ TEXTS = {
     "Ordner existiert nicht oder ist ein Netzwerkpfad.": "La cartella non esiste o è un percorso di rete.",
     "Ungültige Anzahl Verbindungen.": "Numero di connessioni non valido.",
     "Ungültige Widget-Einstellung.": "Impostazione dei widget non valida.",
+    "Ungültige Menü-Einstellung.": "Impostazione del menu non valida.",
     "Das Widget „{name}“ fehlt im Plugin.": "Nel plugin manca il widget «{name}».",
     "Das ist der Vault-Cache des Epic Launchers – bitte einen eigenen Ordner wählen.": "Questa è la cache Vault di Epic Launcher: scegli una cartella separata.",
     "Siccora Launcher öffnen": "Apri Siccora Launcher",

@@ -6,7 +6,7 @@
      'unsafe-eval' braucht pywebview fuer seine Verbindung zum Python-Teil.
      frame-src: nur der Plugin-Server auf seiner eigenen Loopback-Adresse 127.0.0.2 (Port wechselt).
      Welcher Port genau, prueft zusaetzlich die Navigationssperre im Python-Teil (storepanel.guard_main). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self'; connect-src 'self'; frame-src http://127.0.0.2:*; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: http://127.0.0.2:*; font-src 'self'; connect-src 'self'; frame-src http://127.0.0.2:*; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Siccora Launcher</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="themes/_basis.css">
@@ -29,6 +29,8 @@
   <symbol id="i-store" viewBox="0 0 24 24"><path d="M5 8h14l-1.1 12.5H6.1z"/><path d="M9 10.5V6.8a3 3 0 0 1 6 0v3.7"/></symbol>
   <symbol id="i-downloads" viewBox="0 0 24 24"><path d="M12 3.5v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4 16.5v3.5h16v-3.5"/></symbol>
   <symbol id="i-tools" viewBox="0 0 24 24"><path d="M14.6 6.4a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.4-3.4a6 6 0 0 1-7.9 7.9l-6.4 6.4a2.1 2.1 0 0 1-3-3l6.4-6.4a6 6 0 0 1 7.9-7.9z"/></symbol>
+  <symbol id="i-plugins" viewBox="0 0 24 24"><path d="M4.5 4.5h6v6h-6zM13.5 4.5h6v6h-6zM4.5 13.5h6v6h-6zM13.5 13.5h6v6h-6z"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3.5h6l-.8 6.2 3.3 3.3v1.5h-11V13l3.3-3.3zM12 14.5v6"/></symbol>
   <symbol id="i-plugin" viewBox="0 0 24 24"><path d="M10 3.5a2 2 0 0 1 4 0V5h4a1 1 0 0 1 1 1v4h-1.5a2 2 0 0 0 0 4H19v4a1 1 0 0 1-1 1h-4v-1.5a2 2 0 0 0-4 0V19H6a1 1 0 0 1-1-1v-4h1.5a2 2 0 0 0 0-4H5V6a1 1 0 0 1 1-1h4z"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
 </svg>
@@ -69,6 +71,8 @@
 <main>
   <header class="bar">
     <h1 id="view-title" data-i18n="Übersicht">Übersicht</h1>
+    <p class="meta" id="meta"></p>
+    <div class="store-bar" id="page-bar" hidden></div>
     <div class="tools">
       <input id="search" hidden type="search" placeholder="Suchen …" data-i18n-ph="Suchen …" autocomplete="off">
       <select id="filter-type" hidden></select>
@@ -89,7 +93,6 @@
       <button class="btn ghost" id="refresh" hidden title="Neu von Epic laden" data-i18n-title="Neu von Epic laden" data-i18n="Aktualisieren">Aktualisieren</button>
     </div>
   </header>
-  <p class="meta" id="meta"></p>
   <section id="content"><p class="loading" data-i18n="Lade …">Lade …</p></section>
   <div id="sentinel"></div>
 </main>

@@ -11,8 +11,11 @@ APP = os.path.join(HERE, "..", "app")
 
 # Nur was Python selbst braucht, kommt ins Paket. Alles andere (GTK, WebKit, Grafik, TLS ...)
 # liefert das System - mitgelieferte Kopien kollidieren sonst mit den Systemversionen.
-KEEP_LIBS = ("libpython3", "libssl.", "libcrypto.", "libffi.", "libz.", "libbz2.", "liblzma.", "libexpat.",
-             "libsqlite3.", "libuuid.", "libreadline.", "libtinfo.", "libmpdec.", "libzstd.",
+# Auch NICHT mitliefern: libexpat, libz, libuuid (stehen in der Ausschlussliste von AppImage). GTKs Bibliotheken nutzen sie
+# im selben Prozess, und unsere Kopie aus Ubuntu 22.04 geht vor: Mit fontconfig 2.19 (Arch, 28.12.2026) fehlte darin
+# XML_GetCurrentLineNumber64, der Launcher startete nicht mehr. Jedes System mit GTK hat sie.
+KEEP_LIBS = ("libpython3", "libssl.", "libcrypto.", "libffi.", "libbz2.", "liblzma.",
+             "libsqlite3.", "libreadline.", "libtinfo.", "libmpdec.", "libzstd.",
              # PyGObjects Bruecke zu GTK: auf Arch/CachyOS nicht vorinstalliert (dort nur girepository-2.0).
              # Mitgeliefert, damit der Launcher auch dann starten bzw. sein Hinweisfenster zeigen kann.
              "libgirepository-1.0.")

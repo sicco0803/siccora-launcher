@@ -102,6 +102,7 @@ TEXTS = {
     "Ordner existiert nicht oder ist ein Netzwerkpfad.": "フォルダが存在しないか、ネットワークパスです。",
     "Ungültige Anzahl Verbindungen.": "接続数が無効です。",
     "Ungültige Widget-Einstellung.": "ウィジェットの設定が無効です。",
+    "Ungültige Menü-Einstellung.": "メニューの設定が無効です。",
     "Das Widget „{name}“ fehlt im Plugin.": "プラグインにウィジェット「{name}」がありません。",
     "Das ist der Vault-Cache des Epic Launchers – bitte einen eigenen Ordner wählen.": "これはEpic LauncherのVaultキャッシュです。別のフォルダを選択してください。",
     "Siccora Launcher öffnen": "Siccora Launcherを開く",

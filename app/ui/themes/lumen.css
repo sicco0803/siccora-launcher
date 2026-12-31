@@ -131,15 +131,28 @@
 }
 :root[data-theme="lumen"] .nav.active .count { background: var(--on-brand); color: var(--brand); box-shadow: none; }
 
-/* Wide windows: every label sits inline (also while hovering, so it never slides over the icon) */
+/* Wide windows: every label sits inline (also while hovering, so it never slides over the icon).
+   With the menu style "Narrow" the bar keeps its icons at every width */
 @media (min-width: 1600px) {
-  :root[data-theme="lumen"] .nav:not(.active) .nav-label,
-  :root[data-theme="lumen"] .nav:not(.active):hover .nav-label,
-  :root[data-theme="lumen"] .nav:not(.active):focus-visible .nav-label {
+  :root[data-theme="lumen"]:where(:not([data-nav="slim"])) .nav:not(.active) .nav-label,
+  :root[data-theme="lumen"]:where(:not([data-nav="slim"])) .nav:not(.active):hover .nav-label,
+  :root[data-theme="lumen"]:where(:not([data-nav="slim"])) .nav:not(.active):focus-visible .nav-label {
     position: static; padding: 0; background: none; box-shadow: none; color: inherit; font-size: 13px;
     opacity: 1; transform: none; transition: none;
   }
-  :root[data-theme="lumen"] .nav { padding: 8px 14px 8px 12px; }
+  :root[data-theme="lumen"]:where(:not([data-nav="slim"])) .nav { padding: 8px 14px 8px 12px; }
+}
+
+/* Menu style "Text only": no icons, so the labels fit into smaller windows too. Below that the icons stay */
+@media (min-width: 1460px) {
+  :root[data-theme="lumen"][data-nav="text"] nav .nav .ico { display: none; }
+  :root[data-theme="lumen"][data-nav="text"] nav .nav, :root[data-theme="lumen"][data-nav="text"] nav .nav.active { padding: 8px 12px; }
+  :root[data-theme="lumen"][data-nav="text"] .nav:not(.active) .nav-label,
+  :root[data-theme="lumen"][data-nav="text"] .nav:not(.active):hover .nav-label,
+  :root[data-theme="lumen"][data-nav="text"] .nav:not(.active):focus-visible .nav-label {
+    position: static; padding: 0; background: none; box-shadow: none; color: inherit; font-size: 13px;
+    opacity: 1; transform: none; transition: none;
+  }
 }
 
 /* With plugins there is one more entry: move closer together until there is plenty of room */
@@ -153,7 +166,7 @@
 :root[data-theme="lumen"] .nav-plugins.open .chev { transform: rotate(180deg); }
 :root[data-theme="lumen"] .nav-plugins.open .nav-plugins-btn:not(.active) { color: var(--ink); background: rgba(255, 255, 255, .06); }
 :root[data-theme="lumen"] .nav-plugins.open .nav-plugins-btn:not(.active) .nav-label { opacity: 0; }
-@media (min-width: 1600px) { :root[data-theme="lumen"] .nav-plugins.open .nav-plugins-btn:not(.active) .nav-label { opacity: 1; } }
+@media (min-width: 1600px) { :root[data-theme="lumen"]:where(:not([data-nav="slim"])) .nav-plugins.open .nav-plugins-btn:not(.active) .nav-label { opacity: 1; } }
 :root[data-theme="lumen"] .nav-plugins:not(.single) .nav-plugins-list {
   position: absolute; top: calc(100% + 14px); left: 50%; z-index: 60; display: flex; flex-direction: column; gap: 2px;
   min-width: 210px; max-width: 320px; max-height: calc(100vh - 110px); overflow-y: auto; padding: 8px; border-radius: 18px;
@@ -196,12 +209,11 @@
 }
 
 /* ---- Content area ---------------------------------------------------------------------- */
-:root[data-theme="lumen"] main { padding: clamp(24px, 3.4vw, 60px) clamp(20px, 3.6vw, 72px) 48px; }
-:root[data-theme="lumen"] .bar { margin-bottom: 8px; }
+:root[data-theme="lumen"] main { padding: 16px clamp(18px, 2vw, 40px) 28px; }
 /* Big, light page titles with a metal sheen and a glowing lime full stop.
    The glow stays still on purpose: animating it repaints the whole heading every frame (high CPU) */
 :root[data-theme="lumen"] .bar h1 {
-  font-size: clamp(40px, 4.4vw, 72px); font-weight: 250; letter-spacing: -.045em; line-height: 1.02;
+  font-size: clamp(36px, 2.9vw, 50px); font-weight: 300; letter-spacing: -.045em; line-height: 1.02;
   background: linear-gradient(180deg, #FFFFFF 20%, #B9BFAE 100%); -webkit-background-clip: text; background-clip: text;
   color: transparent; -webkit-text-fill-color: transparent; padding-bottom: .06em;
 }

@@ -96,6 +96,7 @@ $('#click').onclick = async () => {
 ### 3. Laden
 
 **Einstellungen → Plugins → Ordner laden …** → deinen Ordner wählen. Das Plugin erscheint links im Menü mit der Markierung **DEV**. Klick es an.
+Ab vier Plugins gibt es zusätzlich die Seite **Alle Plugins**. Dort legen Nutzer fest, welche Plugins im Menü stehen.
 
 ### 4. Etwas ändern
 

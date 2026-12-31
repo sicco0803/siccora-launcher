@@ -82,9 +82,11 @@ nav { display: flex; flex-direction: column; }
 .link:hover { color: var(--ink); }
 
 /* Hauptbereich */
-main { overflow-y: auto; padding: 24px 32px 48px; }
-.bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-.bar h1 { margin: 0; font: 500 28px var(--font-display); text-transform: uppercase; letter-spacing: .03em; }
+main { overflow-y: auto; }
+/* Kopfzeile: Titel, Infotext, Store-Knoepfe und Filter in EINER Zeile - bricht nur um, wenn der Platz fehlt */
+.bar { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; margin-bottom: clamp(20px, 2.8vh, 28px); min-height: 40px; flex: none; }
+.bar .tools:not(:has(> :not([hidden]))) { display: none; }  /* keine Filter auf dieser Seite */
+.bar h1 { margin: 0; font: 500 32px/1.15 var(--font-display); text-transform: uppercase; letter-spacing: .03em; }
 .tools { margin-left: auto; display: flex; gap: 8px; }
 input[type=search], select, textarea { background: var(--surface); border: 1px solid var(--line);
   padding: 8px 10px; outline: none; }
@@ -95,7 +97,8 @@ input[type=search], select, textarea { background: var(--surface); border: 1px s
 :root[data-platform="linux"] select option, :root[data-platform="linux"] select optgroup { background: var(--surface); color: var(--ink); }
 input[type=search] { width: 240px; }
 input:focus, select:focus, textarea:focus { border-color: var(--brand); }
-.meta { color: var(--faint); font-size: 12px; margin: 6px 0 20px; min-height: 18px; }
+.meta { color: var(--faint); font-size: 12px; margin: 0; }
+.meta:empty { display: none; }
 
 .btn { cursor: pointer; border: 1px solid var(--brand); background: var(--brand); color: var(--on-brand);
   padding: 7px 14px; font: 500 13px var(--font-display); text-transform: uppercase; letter-spacing: .08em;
@@ -169,7 +172,7 @@ h2.section:first-child { margin-top: 0; }
 
 /* Store rechts im Hauptfenster - das eigentliche Browser-Element liegt ueber #store-frame */
 body.store-mode main { overflow: hidden; padding-bottom: 0; }
-.store-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.store-bar { display: flex; align-items: center; gap: 8px 12px; flex: 1 1 auto; flex-wrap: wrap; }
 .store-bar .tabs { display: flex; gap: 0; }
 .tab { cursor: pointer; background: transparent; border: 1px solid var(--line); color: var(--muted); padding: 7px 16px;
   font: 500 13px var(--font-display); text-transform: uppercase; letter-spacing: .08em; }
@@ -285,7 +288,7 @@ ul.plain { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4p
 .tools { flex-wrap: wrap; justify-content: flex-end; }
 .tools select { max-width: 210px; }
 main { min-width: 0; }
-.bar .tools { min-width: 0; flex: 1 1 360px; }
+.bar .tools { min-width: 0; flex: 0 1 auto; }
 .tools input[type="search"] { min-width: 140px; flex: 1 1 160px; max-width: 260px; }
 /* Startseite */
 .home { display: flex; flex-direction: column; gap: 32px; max-width: 1180px; }
@@ -324,7 +327,7 @@ button.tile:hover { border-color: var(--brand); }
 
 /* Passt sich der Fenstergroesse an (Mindestgroesse des Fensters: 960 x 600) */
 body { grid-template-columns: clamp(184px, 15vw, 248px) minmax(0, 1fr); }
-main { padding: clamp(16px, 2vw, 32px) clamp(18px, 2.6vw, 48px) 32px; }
+main { padding: 14px clamp(16px, 1.6vw, 32px) 24px; }
 .grid { grid-template-columns: repeat(auto-fill, minmax(clamp(160px, 13vw, 240px), 1fr)); }
 .grid.wide { grid-template-columns: repeat(auto-fill, minmax(clamp(220px, 17vw, 320px), 1fr)); }
 .row, .job { grid-template-columns: minmax(0, 1fr) auto; }
@@ -337,8 +340,7 @@ main { padding: clamp(16px, 2vw, 32px) clamp(18px, 2.6vw, 48px) 32px; }
 .wide-panel { width: min(clamp(640px, 50vw, 880px), 94vw); }
 
 /* Startseite: fuellt das Fenster, die Bilder nehmen sich den freien Platz */
-body.home-mode main { display: flex; flex-direction: column; padding-bottom: clamp(14px, 2.2vh, 28px); }
-body.home-mode .meta { min-height: 0; margin: 0 0 clamp(8px, 1.4vh, 16px); }
+body.home-mode main { display: flex; flex-direction: column; padding-bottom: clamp(12px, 1.6vh, 20px); }
 body.home-mode #sentinel { display: none; }
 body.home-mode #content { flex: 1 0 auto; display: flex; flex-direction: column; }
 .home { flex: 1; display: grid; gap: clamp(12px, 2.2vh, 28px); max-width: none; min-height: 640px;
@@ -508,7 +510,8 @@ body.home-mode #content { container-type: inline-size; }
 
 /* Menue etwas schmaler */
 /* Feste Breite: reicht auch fuer laengere Woerter anderer Sprachen (z. B. "Biblioteca do Fab", "Téléchargements" mit Zaehler) */
-body { grid-template-columns: 194px minmax(0, 1fr); } /* gemessen mit spike/test_nav_width.mjs */
+:root { --nav-w: 194px; } /* gemessen mit spike/test_nav_width.mjs */
+body { grid-template-columns: var(--nav-w) minmax(0, 1fr); }
 .nav { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Zaehler (laufende Downloads): bei wenig Platz kuerzt sich der Name, nicht die Zahl */
 :where(:root:not([data-theme-base="modern"])) .nav:has(> .count:not([hidden])) { display: flex; align-items: center; padding-right: 14px; }
@@ -821,6 +824,7 @@ body.has-dlbar .toast { bottom: calc(24px + var(--dock-h, 0px) + var(--dlbar-h, 
 #winbar .win-top { position: absolute; inset: 0 0 auto 0; height: 4px; app-region: no-drag; cursor: ns-resize; }
 #winbar.is-max .win-top { display: none; }
 :root[data-frame=own] body { padding-top: 34px; }
+:root[data-frame=own] main { padding-top: 8px; }  /* darueber liegt schon die Titelleiste */
 :root[data-frame=own] body.nav-left .side { margin-top: -34px; }
 :root[data-frame=own] .overlay { padding: 34px 0; }
 :root[data-frame=own] .overlay .panel { max-height: calc(100vh - 76px); }
@@ -830,3 +834,76 @@ body.has-dlbar .toast { bottom: calc(24px + var(--dock-h, 0px) + var(--dlbar-h, 
 :is(:lang(zh), :lang(ja), :lang(ko)) .btn { white-space: nowrap; }
 :lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
 :is(:lang(zh), :lang(ja), :lang(ko)) :is(code, .pick input[type="text"]) { font-family: Consolas, "DejaVu Sans Mono", monospace; }
+
+/* Menue-Darstellung (Einstellungen > Aussehen), fuer jedes Design: data-nav = both | text | slim, leer = wie im Design.
+   slim: schmale Leiste mit Symbolen, klappt beim Darueberfahren (oder mit der Tab-Taste) ueber dem Inhalt auf.
+   Nur fuer Menues links (body.nav-left, app.js); das Menue oben von Lumen regelt lumen.css.
+   Die Symbole sitzen in allen Designs 22px vom Rand, deshalb passt eine Breite fuer alle. */
+:root:not(#_):is([data-nav=both], [data-nav=slim]) { --nav-full: 230px; }
+:root[data-nav=both] { --nav-w: var(--nav-full); }
+:root[data-nav=slim] { --nav-w: 64px; }
+/* Designs aus dem Design-Tool duerfen Breite und Symbole selbst festlegen - eine hier gewaehlte Darstellung geht vor.
+   Seine Regeln tragen :not(#_), deshalb steht es auch hier ueberall */
+:root:not(#_)[data-nav=slim] body.nav-left, :root:not(#_):not([data-theme-base="modern"])[data-nav=both] body.nav-left { grid-template-columns: var(--nav-w) minmax(0, 1fr); }
+:root:not(#_)[data-theme]:is([data-nav=both], [data-nav=slim]) body.nav-left .side nav .nav .ico { display: block; }
+:root:not(#_):not([data-theme-base="modern"]):is([data-nav=both], [data-nav=slim]) body.nav-left .nav:not(.nav-plugins-btn) { display: flex; align-items: center; gap: 12px; }
+:root:not(#_):not([data-theme-base="modern"]):is([data-nav=both], [data-nav=slim]) body.nav-left .nav .ico { display: block; flex: none; width: 19px; height: 19px; fill: none;
+  stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+:root:not(#_):is([data-nav=both], [data-nav=slim]) body.nav-left .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:root:not(#_)[data-nav=text] body.nav-left .nav .ico { display: none; }
+
+:root:not(#_)[data-nav=slim] body.nav-left .side { position: relative; z-index: 40; width: var(--nav-w); overflow: hidden;
+  transition: width .2s cubic-bezier(.2, .7, .2, 1) .07s, box-shadow .2s .07s; }
+:root:not(#_)[data-nav=slim] body.nav-left .side:is(:hover, :has(:focus-visible)) { width: var(--nav-full); box-shadow: 18px 0 48px rgba(0, 0, 0, .45); }
+/* Name und Konto behalten ihre volle Breite und werden nur abgeschnitten: so springt beim Aufklappen nichts */
+:root:not(#_)[data-nav=slim] body.nav-left :is(.brand, .account) { box-sizing: border-box; width: var(--nav-full); white-space: nowrap; }
+:root:not(#_)[data-nav=slim] body.nav-left .brand { padding-left: 18px; }
+:root:not(#_)[data-nav=slim] body.nav-left #acc-open { padding-left: 26px; }
+:root:not(#_)[data-nav=slim][data-theme-base="modern"] body.nav-left #acc-open { padding-left: 18px; }
+:root:not(#_)[data-nav=slim] body.nav-left :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot) { transition: opacity .15s .07s; }
+:root:not(#_)[data-nav=slim] body.nav-left .side:not(:hover):not(:has(:focus-visible)) :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot) { opacity: 0; }
+:root:not(#_)[data-nav=slim] body.nav-left .side:not(:hover):not(:has(:focus-visible)) nav .nav { position: relative; margin-right: 0; overflow: visible; }
+:root:not(#_)[data-nav=slim] body.nav-left .side:not(:hover):not(:has(:focus-visible)) nav .nav .count { position: absolute; left: 34px; top: 2px; margin: 0; padding: 0 5px; font-size: 10px; }
+:root:not(#_)[data-nav=slim][data-theme-base="modern"] body.nav-left .side:not(:hover):not(:has(:focus-visible)) nav .nav .count { left: 23px; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not(#_)[data-nav=slim] body.nav-left .side, :root:not(#_)[data-nav=slim] body.nav-left .side :is(.brand > span, .nav-label, .acc-text, .acc-arrow, .acc-foot) { transition: none; }
+}
+
+/* Menue links bei wenig Platz (fitNav in app.js): Werkzeuge, Einstellungen und Konto bleiben immer im Fenster */
+body.nav-left { grid-template-rows: minmax(0, 1fr); }
+body.nav-left .side { min-height: 0; }
+body.nav-left :is(.brand, .account) { flex: none; }
+:root:not(#_)[data-theme] body.nav-left.nav-tight .side { padding-bottom: 10px; }
+:root:not(#_)[data-theme] body.nav-left.nav-tight .side nav .nav { padding-top: 6px; padding-bottom: 6px; }
+:root:not(#_)[data-theme] body.nav-left.nav-tight .side .brand { padding-bottom: 12px; }
+:root:not(#_)[data-theme] body.nav-left.nav-tight .side .account { padding-top: 10px; }
+body.nav-left.nav-scroll nav { flex: 0 1 auto; min-height: 0; overflow: hidden auto; }
+.nav-total { margin-left: 4px; color: var(--faint); font-size: .85em; font-variant-numeric: tabular-nums; }
+.nav.active .nav-total { color: inherit; opacity: .75; }
+
+/* Uebersicht "Alle Plugins" */
+.plug-group + .plug-group { margin-top: 30px; }
+.plug-group .home-head { align-items: center; flex-wrap: wrap; }
+.plug-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 16px; }
+.plug-tile { cursor: pointer; overflow: hidden; }
+.plug-tile .ico { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.plug-cover { position: relative; overflow: hidden; height: 100px; flex: none; color: var(--brand);
+  background: linear-gradient(115deg, color-mix(in srgb, var(--brand) 20%, var(--raised)), var(--raised) 72%); }
+.plug-cover :is(img, .ico) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.plug-cover img + .ico { display: none; }
+.plug-icon { position: absolute; left: 18px; top: 50%; width: 46px; height: 46px; transform: translateY(-50%); }
+.plug-ghost { position: absolute; right: -14px; top: 50%; width: 168px; height: 168px; opacity: .13; transform: translateY(-50%) rotate(-8deg); transition: transform .4s var(--ease), opacity .4s var(--ease); }
+.plug-tile:hover .plug-ghost { opacity: .22; transform: translateY(-50%) rotate(-3deg) scale(1.05); }
+.plug-cover .plugin-tag { position: absolute; left: 0; bottom: 0; margin: 0 0 8px 14px; }
+.plug-cover:has(.plugin-tag) .plug-icon { top: 42%; }
+.plug-tile .body { padding: 14px 16px 16px; }
+.plug-name { font: 500 17px/1.35 var(--font-display); letter-spacing: .02em; color: var(--ink); overflow-wrap: anywhere; }
+.plug-desc { margin: 8px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.plug-note { margin: 8px 0 0; color: var(--brand); font-size: 12px; }
+.plug-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 14px; }
+.plug-actions .btn { padding-top: 7px; padding-bottom: 7px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.plug-actions .plug-open { flex: 1 1 90px; }
+.plug-pin .ico { width: 15px; height: 15px; flex: none; }
+.plug-pin[data-on="1"] .ico { fill: currentColor; }
+.plug-actions .btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .plug-ghost, .plug-tile:hover .plug-ghost { transition: none; transform: translateY(-50%) rotate(-8deg); } }

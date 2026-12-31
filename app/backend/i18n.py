@@ -149,6 +149,7 @@ EN = {
     "Ordner existiert nicht oder ist ein Netzwerkpfad.": "Folder does not exist or is a network path.",
     "Ungültige Anzahl Verbindungen.": "Invalid number of connections.",
     "Ungültige Widget-Einstellung.": "Invalid widget setting.",
+    "Ungültige Menü-Einstellung.": "Invalid menu setting.",
     "Das Widget „{name}“ fehlt im Plugin.": "The widget “{name}” is missing from the plugin.",
     "Das ist der Vault-Cache des Epic Launchers – bitte einen eigenen Ordner wählen.":
         "This is the Epic Launcher's vault cache – please choose a separate folder.",

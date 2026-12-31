@@ -102,6 +102,7 @@ TEXTS = {
     "Ordner existiert nicht oder ist ein Netzwerkpfad.": "A pasta não existe ou é um caminho de rede.",
     "Ungültige Anzahl Verbindungen.": "Número de ligações inválido.",
     "Ungültige Widget-Einstellung.": "Definição de widgets inválida.",
+    "Ungültige Menü-Einstellung.": "Definição de menu inválida.",
     "Das Widget „{name}“ fehlt im Plugin.": "Falta o widget «{name}» no plugin.",
     "Das ist der Vault-Cache des Epic Launchers – bitte einen eigenen Ordner wählen.": "Esta é a cache Vault do Epic Launcher – escolhe uma pasta separada.",
     "Siccora Launcher öffnen": "Abrir o Siccora Launcher",

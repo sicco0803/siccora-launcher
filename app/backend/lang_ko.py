@@ -102,6 +102,7 @@ TEXTS = {
     "Ordner existiert nicht oder ist ein Netzwerkpfad.": "폴더가 없거나 네트워크 경로입니다.",
     "Ungültige Anzahl Verbindungen.": "연결 수가 잘못되었습니다.",
     "Ungültige Widget-Einstellung.": "위젯 설정이 잘못되었습니다.",
+    "Ungültige Menü-Einstellung.": "메뉴 설정이 올바르지 않습니다.",
     "Das Widget „{name}“ fehlt im Plugin.": "플러그인에 위젯 “{name}”이(가) 없습니다.",
     "Das ist der Vault-Cache des Epic Launchers – bitte einen eigenen Ordner wählen.": "Epic Launcher의 Vault 캐시입니다. 별도의 폴더를 선택하세요.",
     "Siccora Launcher öffnen": "Siccora Launcher 열기",

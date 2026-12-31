@@ -102,6 +102,7 @@ TEXTS = {
     "Ordner existiert nicht oder ist ein Netzwerkpfad.": "Map bestaat niet of is een netwerkpad.",
     "Ungültige Anzahl Verbindungen.": "Ongeldig aantal verbindingen.",
     "Ungültige Widget-Einstellung.": "Ongeldige widgetinstelling.",
+    "Ungültige Menü-Einstellung.": "Ongeldige menu-instelling.",
     "Das Widget „{name}“ fehlt im Plugin.": "De widget „{name}” ontbreekt in de plugin.",
     "Das ist der Vault-Cache des Epic Launchers – bitte einen eigenen Ordner wählen.": "Dit is de Vault-cache van de Epic Launcher – kies een aparte map.",
     "Siccora Launcher öffnen": "Siccora Launcher openen",
